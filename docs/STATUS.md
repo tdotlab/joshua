@@ -6,8 +6,8 @@ connects and lists them; no agent has played through that registration yet.
 Network mode and the one-player lock are built; no other machine has connected.
 The browser-game backend ([BROWSER.md](BROWSER.md)) is built and tested on
 Windows and in a Linux container; no agent has played a browser game through an
-MCP client yet. The registered command uses the system Python, which has no
-Playwright; the project's `.venv` has it.
+MCP client yet. The registered command uses the project's `.venv` Python, which
+has Playwright (the system Python does not).
 
 ## Verified
 
@@ -156,9 +156,7 @@ Playwright; the project's `.venv` has it.
 ## Next
 
 Browser games: try a game someone else wrote. `joshua-call` is not needed so
-far, since Muse can load Joshua as it is. To
-play one from Claude Code here, register Joshua with `.venv\Scripts\python.exe`
-or install Playwright into the system Python.
+far, since Muse can load Joshua as it is.
 
 Have an agent in a fresh session set up a game whose pause key nobody has told
 it, from a `"hold": "none"` entry, and fix whatever it trips on.
