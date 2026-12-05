@@ -47,14 +47,22 @@ has Playwright (the system Python does not).
     now waits up to a second for the picture to settle, says how much changed
     and where, and tells the agent to `repause` only when the game itself is
     moving; `repause` says when the picture then held still.
-  - The agent judged its turns as erratic. Measured from the recording by phase
-    correlation (75 degree field of view), `mouse_move` turns are linear and
-    repeat closely: [100, 0] turned 6.6 to 7.9 degrees in about 80 steps, [300, 0]
-    20 to 23, [400, 0] 26 to 30, [800, 0] 51. The agent's own estimates were 3
-    to 6 times too large. The New Vegas notes now give the calibration.
+  - The agent judged its turns as erratic. Measured from the recording,
+    `mouse_move` turns are linear and repeat closely (about 80 steps of
+    [100, 0] agreed within about 1.3 degrees), and its own estimates were several
+    times too large. The game's compass, read in the check below, puts [100, 0]
+    at about 8.4 degrees; the first figure taken from the video, about 7, assumed
+    too narrow a field of view. The New Vegas notes now give the calibration.
   - In the character-creation menus the mouse pointer resting on a button kept
     the arrow keys from moving the highlight; the menus entry's notes say so.
   - The user's older saves were unchanged.
+- The settling pause check on New Vegas, 2026-12-05, from the quicksave of that
+  run, indoors, with the overlay in `ignore_areas`: attaching and 11 held steps
+  warned nothing. A `repause` that put the toggle out of step warned that the
+  picture kept changing (under 0.1% of the pixels, spread over nearly the whole
+  view), and the next `repause` reported that it held still. No save file changed.
+  Steam's start stopped at the game's launcher, where Play had to be clicked
+  outside Joshua.
 - Browser games, 2026-11-27, Playwright 1.65.2:
   - 25 safe tests (the step player against a stand-in page: key and button
     changes, clock slices, look spread, release on failure and its retry,
@@ -162,8 +170,8 @@ has Playwright (the system Python does not).
 ## Not verified
 
 - `try_pause` set-up where nothing names the likely key.
-- The settling pause check on a real game: whether New Vegas's held steps are now
-  quiet, or the warning's area points at the overlay.
+- The settling pause check outdoors in New Vegas, and in its conversations and
+  menus.
 - What New Vegas's menus and conversations do to the toggle, and `repause`
   recovery there.
 - Camera look in GTA IV, anything on foot, and a mission to its end.
@@ -179,6 +187,9 @@ has Playwright (the system Python does not).
 
 ## Known gaps
 
+- In a quiet scene a game left running changes very few pixels, so the warning
+  reads "under 0.1%" though the changes span the view. A weak model may take that
+  for the small overlay area the warning also mentions.
 - `try_pause` cannot tell a pause from a menu that stops the game. The agent has
   to see it in the picture and prefer a dedicated pause key.
 - For a key that left the whole view moving (P in Daggerfall, 26% of pixels),
@@ -209,10 +220,8 @@ far, since Muse can load Joshua as it is.
 Have an agent in a fresh session set up a game whose pause key nobody has told
 it, from a `"hold": "none"` entry, and fix whatever it trips on.
 
-A short held New Vegas check from the quicksave, without saving: whether held
-steps are now quiet, and if not, what area the warning names. Then have Muse
-play again, and write the Joshua skill from what agents actually trip on
-(misjudged turns, false alarms acted on, menus misread).
+Have Muse play New Vegas again, and write the Joshua skill from what agents
+actually trip on (misjudged turns, false alarms acted on, menus misread).
 
 Let an agent play Daggerfall or Redguard from a fresh Claude Code session, and
 see what the notes and tools leave it guessing about.
