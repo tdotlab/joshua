@@ -1,9 +1,9 @@
 # Status
 
-As of 2026-11-27. Experimental. Registered with Claude Code (user scope) as
-`joshua`, with a local `games.json` listing Daggerfall and Redguard. The server
-connects and lists them; no agent has played through that registration yet.
-Network mode and the one-player lock are built; no other machine has connected.
+As of 2026-12-04. Experimental. Registered with Claude Code (user scope) as
+`joshua`, with a local `games.json` listing Daggerfall, Redguard and Fallout:
+New Vegas. The server connects and lists them; no agent has played through that
+registration yet. An agent on another machine has connected over the network.
 The browser-game backend ([BROWSER.md](BROWSER.md)) is built and tested on
 Windows and in a Linux container; no agent has played a browser game through an
 MCP client yet. The registered command uses the project's `.venv` Python, which
@@ -11,6 +11,18 @@ has Playwright (the system Python does not).
 
 ## Verified
 
+- From another machine, 2026-12-04: Hermes Agent on a Linux laptop, over
+  Tailscale, listed all 7 tools.
+  - A run limited to Joshua's tools read text off a browser-game screenshot that
+    appeared nowhere else, stepped and ended the session, so the pictures reach
+    the model.
+  - It then stepped Fallout: New Vegas (Steam, windowed) with `"hold": "none"`
+    and ran `try_pause` with Esc, which the entry's notes named as the likely
+    key. The scene moved before, the pause menu was still apart from a
+    performance overlay, and the scene moved again after. Because the overlay
+    kept changing, the report did not mention `"capture": "before_pause"`, and
+    the agent's proposed settings lacked it. Every offer of settings mentions it
+    now.
 - Browser games, 2026-11-27, Playwright 1.65.2:
   - 25 safe tests (the step player against a stand-in page: key and button
     changes, clock slices, look spread, release on failure and its retry,
@@ -19,7 +31,7 @@ has Playwright (the system Python does not).
     Chromium: the hold, exact game time, longer frames, captured-mouse look and
     Esc, contained and reported misbehaviour, WebRTC gone from every frame, the
     memory limit, and no processes left behind. All pass on Windows with the
-    `.venv` Python (158 tests in all, 6 opt-in skipped).
+    `.venv` Python (159 tests in all, 6 opt-in skipped).
   - Linux, python:3.12-slim in Docker, before the audit: the safe tests passed
     (31, Windows ones skipped), root is refused without
     `JOSHUA_BROWSER_NO_SANDBOX=1`, and with it the 7 live tests then present
@@ -31,7 +43,7 @@ has Playwright (the system Python does not).
     0.2 s of real time, mouse look after a click captured the pointer, and
     `end_session` closed the browser. Killing a server outright took Chromium
     with it.
-- Safe tests (system Python, no Playwright): 158 run, 14 skipped (6 opt-in
+- Safe tests (system Python, no Playwright): 159 run, 14 skipped (6 opt-in
   window tests, 8 browser live tests), in about 3 s. They cover step parsing, key
   release logic, the three hold strategies and the order of a whole step (Windows
   calls replaced), pause-key trials against a pretend game and clock, PNG
@@ -116,10 +128,9 @@ has Playwright (the system Python does not).
 
 ## Not verified
 
-- `try_pause` set-up by an agent that does not already know the answer.
-- A connection from another machine: Windows Firewall, tailnet access rules,
-  Hermes itself, and whether its model receives the screenshots as pictures.
-- A real game played from another machine.
+- `try_pause` set-up where nothing names the likely key.
+- A held real game played from another machine, New Vegas with its Esc settings
+  included.
 - Camera look in GTA IV, anything on foot, and a mission to its end.
 - GTA 1 (the 2002 Windows version from Steam, launched directly, before
   `steam_appid` existed) showed its menus, which were captured and driven, then crashed with
@@ -161,8 +172,9 @@ far, since Muse can load Joshua as it is.
 Have an agent in a fresh session set up a game whose pause key nobody has told
 it, from a `"hold": "none"` entry, and fix whatever it trips on.
 
-Connect Hermes from the laptop: list the games, then start one and check what
-the model says it sees.
+Have Hermes play New Vegas with its Esc hold from the laptop: whether the camera
+turns with `mouse_move`, what menus and conversations do to the toggle, and
+whether `repause` gets it back in step.
 
 Let an agent play Daggerfall or Redguard from a fresh Claude Code session, and
 see what the notes and tools leave it guessing about.

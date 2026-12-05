@@ -166,7 +166,9 @@ def report(name, trial, pause_key, resume_key, pause_ms):
 
     def offer(opening, found):
         parts.append(
-            f"{opening} {json.dumps(found)}\nJoshua never edits games.json. Show the user these settings for"
+            f"{opening} {json.dumps(found)}\nIf the picture after the key is dimmed or covered by a menu, also add"
+            " \"capture\": \"before_pause\", or every screenshot will show that instead of the game.\n"
+            "Joshua never edits games.json. Show the user these settings for"
             f" \"{name}\", replacing its \"hold\", and let them approve the change. Then end_session and"
             " start_game to use them.")
 
@@ -240,8 +242,7 @@ def report(name, trial, pause_key, resume_key, pause_ms):
             parts.append(f"The game took longer to settle than pause_ms {pause_ms} allows for. Run try_pause"
                          f" again with pause_ms {needed} to confirm.")
         parts.append("This is evidence, not proof: a map or inventory screen can hide a game that keeps"
-                     " running. Look at the picture after the key. If it is dimmed or covered by a menu, also add"
-                     " \"capture\": \"before_pause\".")
+                     " running. Look at the picture after the key.")
         offer("Settings that fit:", settings(pause_key, resume_key, needed,
                                              check_pause=trial.settled_ms <= MAX_PAUSE_MS))
     return parts

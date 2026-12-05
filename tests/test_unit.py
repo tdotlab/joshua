@@ -284,6 +284,12 @@ class TrialTests(unittest.TestCase):
         self.assertEqual(found.leftover.box, (15, 8, 16, 9))
         self.assertIn("x 15-15, y 8-8", self.said(found)[0])
 
+    def test_every_offer_says_what_to_do_about_a_covering_pause_screen(self):
+        for world in (World(), World(overlay=True)):
+            text, _ = self.said(world.run())
+            self.assertIn('"capture": "before_pause"', text)
+            self.assertNotIn("capture", self.offered(text))
+
     def test_nothing_is_pressed_when_nothing_moves(self):
         world = World(moving=False)
         found = world.run()
