@@ -123,13 +123,18 @@ exclusively, since Windows would otherwise let a second program share it.
    blacked out: Windows 11 rounds them (8 pixels at 96 DPI), so the copy would
    otherwise include whatever is behind, which both leaks and defeats the
    all-black check for failed captures.
-10. For a paused game, take a second picture `pause_ms` later. If it differs, the
-    game probably did not pause (or its pause screen moves), and the agent is
-    warned. The pictures are compared as PNG bytes, which are identical exactly
-    when the pixels are; only if they differ and the game has `ignore_areas` are
-    the pixels compared with those areas left out, so a frame counter or
-    performance overlay does not force the check off. With `before_pause` the
-    picture shown was taken before pausing, so two more are taken for the check.
+10. For a paused game, take another picture every `pause_ms` until two in a row
+    match, for up to a second (`STILL_WITHIN_MS`). A pause screen that fades in
+    settles within that and is not a warning; with the screenshot taken after
+    pausing, the agent gets the settled picture. If the picture is still changing
+    after a second, the game probably did not pause (or its pause screen moves),
+    and the agent is warned with how much changed and where, so it can tell a
+    running game from an overlay the user should leave out, and is told to call
+    `repause` only in the first case: each call flips the toggle. The pictures
+    are compared as PNG bytes, which are identical exactly when the pixels are;
+    only if they differ and the game has `ignore_areas` are the pixels compared
+    with those areas left out. With `before_pause` the picture shown was taken
+    before pausing, so the check takes its own.
 
 Screen copying is simple and works for windowed and borderless games. It cannot
 see exclusive fullscreen, which is why covered or hidden games yield no picture

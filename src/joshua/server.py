@@ -85,8 +85,9 @@ TOOLS = [
      }, "required": ["segments"], "additionalProperties": False}},
     {"name": "repause",
      "description": "Only for games held with their own pause key. If screenshots show the game still"
-                    " running between steps, or a step warns that it may be, the pause toggle is out of step"
-                    " with the game: this presses the pause key once more and returns a screenshot.",
+                    " running between steps, or a step warns that the game itself kept moving, the pause toggle"
+                    " is out of step with the game: this presses the pause key once more and returns a"
+                    " screenshot. Call it once, then look: each call flips the toggle again.",
      "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False}},
     {"name": "try_pause",
      "description": "For setting up a game listed with \"hold\": \"none\": check whether a key pauses it. First"
@@ -332,9 +333,18 @@ class Server:
         return self._describe(session.step(parsed, settle_ms=settle_ms))
 
     def tool_repause(self):
-        pressed, result = self._require_session().repause()
-        return self._describe(result, "The pause key was pressed again." if pressed
-                              else "The pause key was not pressed.")
+        session = self._require_session()
+        pressed, result = session.repause()
+        if not pressed:
+            return self._describe(result, "The pause key was not pressed.")
+        opening = "The pause key was pressed again."
+        if not result.warning:
+            opening += " The picture then held still, so the game is paused."
+        if session.game.capture == "before_pause":
+            # This game's steps are photographed before pausing; this one cannot be.
+            opening += (" This screenshot was taken after pausing, so it shows the game's pause screen if it has"
+                        " one: that is expected here, not a sign of trouble. Steps show the game itself again.")
+        return self._describe(result, opening)
 
     def tool_try_pause(self, pause_key, resume_key=None, pause_ms=100, watch_ms=trial.DEFAULT_WATCH_MS):
         session = self._require_session()

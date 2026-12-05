@@ -267,9 +267,10 @@ the game's clock stays sane because the game paused itself. The catches:
 - The game runs for a moment the agent did not ask for: about `pause_ms` before
   the input and a little more after it. The reported run time includes it.
 - A toggle can get out of step, for example if you pause the game yourself before
-  the agent attaches. After pausing, Joshua takes a second picture
-  `pause_ms` later; if the two differ, it warns the agent, which can call
-  `repause`.
+  the agent attaches. After pausing, Joshua takes pictures `pause_ms` apart until
+  two match; a pause screen that fades in is allowed a second to settle. If the
+  picture is still changing after that, it warns the agent with where it
+  changed, and the agent can call `repause` if the game itself is moving.
 - The pause key is only sent while the game is in front. If you take focus
   during a step, the game is left running and the agent is told.
 

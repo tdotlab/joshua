@@ -1,6 +1,6 @@
 # Status
 
-As of 2026-12-04. Experimental. Registered with Claude Code (user scope) as
+As of 2026-12-05. Experimental. Registered with Claude Code (user scope) as
 `joshua`, with a local `games.json` listing Daggerfall, Redguard and Fallout:
 New Vegas. The server connects and lists them; no agent has played through that
 registration yet. An agent on another machine has connected over the network.
@@ -32,7 +32,29 @@ has Playwright (the system Python does not).
     `repause`; it never did. A later pause press was swallowed while the menu
     closed, and `end_session` reported the game paused while it ran. With the
     check off, nothing in Joshua could notice. `ignore_areas` now leaves the
-    overlay out so the check can stay on; not yet tried in the game.
+    overlay out so the check can stay on.
+- Muse, an agent on another machine running a smaller model, played New Vegas over Tailscale on 2026-12-04 for
+  about two hours, with the overlay in `ignore_areas` and the check on. Its
+  report and Steam's background recording (stitched, kept outside the repo) were
+  compared step by step with the session log:
+  - Every held step warned that the picture kept changing, though in the
+    recording the Esc menu fades in over about 170 ms and then holds pixel-still.
+    The notes told the agent to `repause` on that warning, so it did, flipping
+    the toggle, which left the game running between some steps (about 2.5 s of
+    world visible in the recording). Whether the false warning came from the
+    fade overlapping the two-picture check or from the overlay reaching outside
+    the ignored strip (Steam does not record the overlay) is not known. The check
+    now waits up to a second for the picture to settle, says how much changed
+    and where, and tells the agent to `repause` only when the game itself is
+    moving; `repause` says when the picture then held still.
+  - The agent judged its turns as erratic. Measured from the recording by phase
+    correlation (75 degree field of view), `mouse_move` turns are linear and
+    repeat closely: [100, 0] turned 6.6 to 7.9 degrees in about 80 steps, [300, 0]
+    20 to 23, [400, 0] 26 to 30, [800, 0] 51. The agent's own estimates were 3
+    to 6 times too large. The New Vegas notes now give the calibration.
+  - In the character-creation menus the mouse pointer resting on a button kept
+    the arrow keys from moving the highlight; the menus entry's notes say so.
+  - The user's older saves were unchanged.
 - Browser games, 2026-11-27, Playwright 1.65.2:
   - 25 safe tests (the step player against a stand-in page: key and button
     changes, clock slices, look spread, release on failure and its retry,
@@ -53,7 +75,7 @@ has Playwright (the system Python does not).
     0.2 s of real time, mouse look after a click captured the pointer, and
     `end_session` closed the browser. Killing a server outright took Chromium
     with it.
-- Safe tests (system Python, no Playwright): 167 run, 14 skipped (6 opt-in
+- Safe tests (system Python, no Playwright): 169 run, 14 skipped (6 opt-in
   window tests, 8 browser live tests), in about 3 s. They cover step parsing, key
   release logic, the three hold strategies and the order of a whole step (Windows
   calls replaced), pause-key trials against a pretend game and clock, PNG
@@ -77,7 +99,7 @@ has Playwright (the system Python does not).
   user had started, which `end_session` will not do) and made a failed freeze a
   warning, as a failed pause already was, instead of an error that lost the
   step. The live window tests were not rerun after either pass.
-- Live tests (`JOSHUA_LIVE=1`), last passed 2026-11-27: the real server, over stdio and over HTTP on
+- Live tests (`JOSHUA_LIVE=1`), last passed 2026-12-05: the real server, over stdio and over HTTP on
   loopback, played `tests/pausebox.py` with `"hold": "pause_key"`. Window
   finding, focus, scan-code input, the pause key, screen capture and closing all
   worked. The game did not advance between steps, and a toggle started out of
@@ -140,9 +162,8 @@ has Playwright (the system Python does not).
 ## Not verified
 
 - `try_pause` set-up where nothing names the likely key.
-- `ignore_areas` on a real game: whether New Vegas's check, with the overlay left
-  out, warns when the toggle is out of step and stays quiet when it is not (a
-  quiet scene may not move enough to show it).
+- The settling pause check on a real game: whether New Vegas's held steps are now
+  quiet, or the warning's area points at the overlay.
 - What New Vegas's menus and conversations do to the toggle, and `repause`
   recovery there.
 - Camera look in GTA IV, anything on foot, and a mission to its end.
@@ -188,10 +209,10 @@ far, since Muse can load Joshua as it is.
 Have an agent in a fresh session set up a game whose pause key nobody has told
 it, from a `"hold": "none"` entry, and fix whatever it trips on.
 
-Have Hermes play New Vegas again with the overlay in `ignore_areas` and the check
-on, starting once at the Esc menu: whether Joshua's warning gets it to call
-`repause`, and what menus and conversations do to the toggle. Then write the
-Joshua skill from what agents actually trip on.
+A short held New Vegas check from the quicksave, without saving: whether held
+steps are now quiet, and if not, what area the warning names. Then have Muse
+play again, and write the Joshua skill from what agents actually trip on
+(misjudged turns, false alarms acted on, menus misread).
 
 Let an agent play Daggerfall or Redguard from a fresh Claude Code session, and
 see what the notes and tools leave it guessing about.

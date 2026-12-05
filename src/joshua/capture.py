@@ -53,6 +53,23 @@ class Change:
     box: tuple   # (left, top, right, bottom) around them; right and bottom are one past the last
 
 
+def describe(change):
+    """Where and how much a picture changed, in screenshot pixels, for the agent to judge."""
+    share = 100 * change.pixels / change.total
+    amount = "under 0.1%" if share < 0.1 else f"{share:.1f}%"
+    left, top, right, bottom = change.box
+    return f"{amount} of the pixels, within x {left}-{right - 1}, y {top}-{bottom - 1}"
+
+
+def merge(first, second):
+    """One Change covering both, either of which may be None."""
+    if first is None or second is None:
+        return first or second
+    boxes = list(zip(first.box, second.box))
+    return Change(max(first.pixels, second.pixels), second.total,
+                  (min(boxes[0]), min(boxes[1]), max(boxes[2]), max(boxes[3])))
+
+
 def _rows(png):
     """The filtered rows of a PNG made by encode_png: a zero byte, then the RGB pixels, for each."""
     length = struct.unpack_from(">I", png, 33)[0]  # after the signature and the 25-byte header

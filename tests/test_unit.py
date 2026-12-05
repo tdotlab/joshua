@@ -518,6 +518,7 @@ class SessionStepTests(unittest.TestCase):
     def make(self, **settings):
         self.events = []
         self.frames = []
+        self.after = lambda: frame(b"same")  # once self.frames runs out
         self.lost_focus_after = None
         proc = mock.Mock(pid=1)
         proc.alive.return_value = True
@@ -538,7 +539,7 @@ class SessionStepTests(unittest.TestCase):
 
         def photograph(keep=True):
             self.events.append("photo")
-            return (self.frames.pop(0) if self.frames else frame(b"same")), None
+            return (self.frames.pop(0) if self.frames else self.after()), None
 
         for target, name, value in (
                 (keyboard, "_send", send),
@@ -546,6 +547,7 @@ class SessionStepTests(unittest.TestCase):
                 (window, "is_foreground", lambda _: True),
                 (window, "window_at_points", lambda *_: None),
                 (session_module, "COMPOSE_SECONDS", 0),
+                (session_module, "STILL_WITHIN_MS", 100),
                 (session, "_guard", guard),
                 (session, "_photograph", photograph),
                 (session, "_wait_until_idle", lambda: self.events.append("idle")),
@@ -567,28 +569,45 @@ class SessionStepTests(unittest.TestCase):
                                        "photo", "photo"])
         self.assertNotIn("thaw", self.events)
 
+    def keep_moving(self):
+        """From now on every picture differs from the one before, along row 3."""
+        count = iter(range(10 ** 6))
+        self.after = lambda: picture(8, 6, (next(count) % 6, 3))
+
     def test_warns_when_the_paused_picture_keeps_changing(self):
         session = self.make(hold="pause_key", pause_key=("p",), pause_ms=20)
-        self.frames = [frame(b"one"), frame(b"two")]
+        self.keep_moving()
         result = session.step([], settle_ms=0)
-        self.assertEqual(result.warning, session_module.STILL_RUNNING)
-        self.assertEqual(result.frame.png, b"two")
+        self.assertIn("kept changing", result.warning)
+        self.assertIn("within x 0-5, y 3-3", result.warning)  # where, so an overlay can be told apart
+        self.assertIn("repause", result.warning)
+        self.assertGreater(self.events.count("photo"), 3, "it should keep looking before it warns")
+
+    def test_a_pause_screen_that_fades_in_is_not_a_warning(self):
+        # New Vegas: the Esc menu takes about 170 ms to fade in, then holds still.
+        session = self.make(hold="pause_key", pause_key=("p",), pause_ms=20)
+        self.frames = [picture(8, 6, (1, 1)), picture(8, 6, (2, 2)), picture(8, 6, (3, 3)), picture(8, 6, (3, 3))]
+        result = session.step([], settle_ms=0)
+        self.assertIsNone(result.warning)
+        self.assertEqual(result.frame.png, picture(8, 6, (3, 3)).png, "the settled picture, not one mid-fade")
 
     def test_changes_in_an_ignored_area_are_not_a_warning(self):
         session = self.make(hold="pause_key", pause_key=("p",), pause_ms=20, ignore_areas=((6, 0, 8, 2),))
         self.frames = [picture(8, 6, (7, 1)), picture(8, 6)]
         self.assertIsNone(session.step([], settle_ms=0).warning)
-        self.frames = [picture(8, 6, (7, 1)), picture(8, 6, (3, 3))]
-        self.assertEqual(session.step([], settle_ms=0).warning, session_module.STILL_RUNNING)
+        self.frames = [picture(8, 6, (7, 1))]
+        self.keep_moving()
+        self.assertIn("kept changing", session.step([], settle_ms=0).warning)
 
     def test_a_toggle_out_of_step_is_caught_when_photographing_before_pausing(self):
         # The game sat at its pause screen when the session began, so the pause key unpaused it.
         session = self.make(hold="pause_key", pause_key=("esc",), pause_ms=20, capture="before_pause",
                             ignore_areas=((6, 0, 8, 2),))
-        self.frames = [picture(8, 6, (1, 1)), picture(8, 6, (2, 4), (7, 0)), picture(8, 6, (3, 4))]
+        self.frames = [picture(8, 6, (1, 1))]
+        self.keep_moving()
         result = session.step([], settle_ms=0)
-        self.assertEqual(result.warning, session_module.STILL_RUNNING)
-        self.assertIn("repause", result.warning)
+        self.assertIn("kept changing", result.warning)
+        self.assertEqual(result.frame.png, picture(8, 6, (1, 1)).png, "the picture from before pausing")
 
     def test_can_photograph_before_pausing(self):
         session = self.make(hold="pause_key", pause_key=("p",), pause_ms=20, capture="before_pause")
@@ -985,11 +1004,23 @@ class ServerTests(unittest.TestCase):
         self.assertIn("is now paused", summary)
         self.assertIn("Input played for 300 ms", summary)
         self.assertIn("Warning: the picture kept changing", summary)
-        repaused = self.call("repause")
-        self.assertIn("pressed again", repaused["content"][0]["text"])
+        repaused = self.call("repause")["content"][0]["text"]
+        self.assertIn("pressed again", repaused)
+        self.assertIn("held still, so the game is paused", repaused)
+        self.assertNotIn("pause screen", repaused)
         self.assertFalse(self.call("look")["isError"])
         self.assertFalse(self.call("end_session", close_game=True)["isError"])
         self.assertEqual(FakeSession.closed, [True])
+
+    def test_a_repause_picture_of_the_pause_screen_is_called_expected(self):
+        # Its steps are photographed before pausing, so the agent never sees the pause screen there;
+        # seeing it after repause must not read as the toggle being out of step again.
+        game = config.Game("toy", Path("toy.exe"), hold="pause_key", pause_key=("esc",), capture="before_pause")
+        with mock.patch.object(config, "load", lambda: {"toy": game}):
+            self.call("start_game", game="toy")
+            repaused = self.call("repause")["content"][0]["text"]
+        self.assertIn("shows the game's pause screen", repaused)
+        self.assertIn("expected", repaused)
 
     def test_look_does_not_call_an_unheld_game_still(self):
         self.call("start_game", game="toy")

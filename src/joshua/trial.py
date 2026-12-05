@@ -166,13 +166,6 @@ def area_to_ignore(change, width, height):
             min(width, right + IGNORE_MARGIN) - 1, min(height, bottom + IGNORE_MARGIN) - 1]
 
 
-def _area(change):
-    share = 100 * change.pixels / change.total
-    amount = "under 0.1%" if share < 0.1 else f"{share:.1f}%"
-    left, top, right, bottom = change.box
-    return f"{amount} of the pixels, within x {left}-{right - 1}, y {top}-{bottom - 1}"
-
-
 def report(name, trial, pause_key, resume_key, pause_ms):
     """What to tell the agent: strings and frames, in the order to show them."""
     chord, back = "+".join(pause_key), "+".join(resume_key)
@@ -210,13 +203,13 @@ def report(name, trial, pause_key, resume_key, pause_ms):
         return parts
 
     lines = [f"Pressed {chord} for {pause_ms} ms. Before that, the picture was changing:"
-             f" {_area(trial.motion)}."]
+             f" {capture.describe(trial.motion)}."]
     if trial.verdict == "stopped":
         lines.append(f"Afterwards it last changed {trial.settled_ms} ms after the key was released, then stayed"
                      f" identical for {trial.held_ms} ms.")
     else:
         lines.append(f"Afterwards it was still changing in the last {STILL_MS} ms watched:"
-                     f" {_area(trial.leftover)}.")
+                     f" {capture.describe(trial.leftover)}.")
     if not trial.resumed:
         lines.append(f"Then the trial stopped early: {trial.problem}. {back} may not have been sent, so the game"
                      " may be paused: check with step.")

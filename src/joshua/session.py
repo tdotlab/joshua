@@ -14,8 +14,16 @@ FOCUS_SETTLE_SECONDS = 0.5  # coming forward redraws the game, which must not pa
 STEAM_WAIT_SECONDS = 240  # Steam, then perhaps a publisher's launcher, then the game
 STEAM_POLL_SECONDS = 1
 
-STILL_RUNNING = ("the picture kept changing after the game was paused, so it may still be running (or its"
-                 " pause screen is animated). If it is running, call repause.")
+# A pause screen may fade in: the picture has this long after pausing to hold still before a warning.
+STILL_WITHIN_MS = 1000
+
+
+def still_running(change):
+    return (f"the picture kept changing for {STILL_WITHIN_MS / 1000:g} s after the game was paused"
+            f" ({capture.describe(change)}), so it may still be running. If the game itself is moving, call"
+            " repause. If only a small area keeps changing, such as a performance overlay or a clock, the game"
+            " is probably paused: do not call repause, and tell the user, who can leave that area out with"
+            " ignore_areas in games.json.")
 
 
 class Session:
@@ -276,21 +284,36 @@ class Session:
         return True, Result(frame, 0, 0, None, hidden, self.hold.state(), warning)
 
     def _check_still(self, shown):
-        """For a paused game, compare two pictures a moment apart. Returns (warning, newer frame)."""
+        """For a paused game, see that the picture comes to rest. Returns (warning, newer frame).
+
+        Pictures a pause_ms apart are compared until two match, so a pause screen that fades in is
+        not mistaken for a running game; only a picture still changing after STILL_WITHIN_MS warns.
+        """
         if not (self.hold.check_motion and self.hold.state() == "paused"):
             return None, None
-        if self.hold.capture_first:
+        keep = not self.hold.capture_first
+        if not keep:
             # The frame shown was taken before pausing, so it cannot be one of the pair.
             shown, problem = self._photograph(keep=False)
             if problem:
                 return None, None
-        time.sleep(self.hold.ms / 1000)
-        later, problem = self._photograph(keep=not self.hold.capture_first)
-        if problem or shown is None or later.png == shown.png:
+        if shown is None:
             return None, None
-        if self.game.ignore_areas and not capture.difference(shown, later, self.game.ignore_areas):
-            return None, None
-        return STILL_RUNNING, (None if self.hold.capture_first else later)
+        deadline = time.monotonic() + STILL_WITHIN_MS / 1000
+        moved = None
+        while True:
+            time.sleep(self.hold.ms / 1000)
+            later, problem = self._photograph(keep=keep)
+            if problem:
+                return None, None
+            change = capture.difference(shown, later, self.game.ignore_areas)
+            if change is None:
+                # At rest. A picture taken after pausing shows the settled one, not one mid-fade.
+                return None, (later if keep and moved else None)
+            moved = capture.merge(moved, change)
+            if time.monotonic() >= deadline:
+                return still_running(moved), (later if keep else None)
+            shown = later
 
     def _obstruction(self):
         if not window.is_foreground(self.process.pid):
