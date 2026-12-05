@@ -21,6 +21,10 @@ TRANSITION_MS = 500   # a pause screen going away is a change, but not the game 
 MIN_WATCH_MS, DEFAULT_WATCH_MS, MAX_WATCH_MS = 1500, 3000, 10000
 # A step with this pause_ms still tolerates this much more settling before it warns.
 SETTLE_SLACK_MS = 50
+# A change after pausing whose bounding box is at most this share of the picture may be offered as an
+# area to leave out of the pause check, with this margin around it.
+IGNORE_SHARE = 0.02
+IGNORE_MARGIN = 8
 
 
 class _Interrupted(Exception):
@@ -65,7 +69,7 @@ class Trial:
     after: capture.Frame | None = None      # the last picture after resuming
 
 
-def _watch(look, guard, ms, clock, sleep):
+def _watch(look, guard, ms, clock, sleep, ignore=()):
     start = clock()
     first = previous = earlier = None
     changes = []
@@ -80,7 +84,7 @@ def _watch(look, guard, ms, clock, sleep):
         if previous is None:
             first = frame
         else:
-            change = capture.difference(previous, frame)
+            change = capture.difference(previous, frame, ignore)
             if change:
                 changes.append((at, change))
                 earlier = previous
@@ -90,10 +94,12 @@ def _watch(look, guard, ms, clock, sleep):
         sleep(SAMPLE_MS / 1000)
 
 
-def run(look, press, guard, pause_key, resume_key, watch_ms, clock=time.monotonic, sleep=time.sleep):
+def run(look, press, guard, pause_key, resume_key, watch_ms, clock=time.monotonic, sleep=time.sleep,
+        ignore=()):
     """Try the key on a game that is in front and running.
 
     look() -> (frame, problem); press(keys) -> (pressed, problem); guard() -> reason to stop, or None.
+    ignore: the game's ignore_areas, left out of every comparison.
     """
     trial = Trial()
 
@@ -102,14 +108,14 @@ def run(look, press, guard, pause_key, resume_key, watch_ms, clock=time.monotoni
             raise _Interrupted(problem or "the key was not sent")
 
     try:
-        baseline = _watch(look, guard, BASELINE_MS, clock, sleep)
+        baseline = _watch(look, guard, BASELINE_MS, clock, sleep, ignore)
         trial.before, trial.motion = baseline.last, baseline.moved()
         if not trial.motion:
             trial.verdict = "already_still"
             return trial
         trial.pressed, problem = press(pause_key)
         require(trial.pressed, problem)
-        held = _watch(look, guard, watch_ms, clock, sleep)
+        held = _watch(look, guard, watch_ms, clock, sleep, ignore)
         trial.paused, trial.earlier = held.last, held.earlier
         trial.settled_ms = held.settled_ms()
         trial.held_ms = held.ms - trial.settled_ms
@@ -117,7 +123,7 @@ def run(look, press, guard, pause_key, resume_key, watch_ms, clock=time.monotoni
         trial.verdict = "changing" if trial.leftover else "stopped"
         require(*press(resume_key))
         trial.resumed = True
-        resumed = _watch(look, guard, RESUME_MS, clock, sleep)
+        resumed = _watch(look, guard, RESUME_MS, clock, sleep, ignore)
         trial.after, trial.came_back = resumed.last, resumed.moved(since=TRANSITION_MS) is not None
     except _Interrupted as stop:
         trial.problem = str(stop)
@@ -133,8 +139,8 @@ def suggested_pause_ms(pause_ms, settled_ms):
     return min(MAX_PAUSE_MS, math.ceil(settled_ms / 50) * 50)
 
 
-def settings(pause_key, resume_key, pause_ms, check_pause=True):
-    """The games.json settings for a key that worked."""
+def settings(pause_key, resume_key, pause_ms, check_pause=True, ignore=None):
+    """The games.json settings for a key that worked. ignore: an inclusive area to add to ignore_areas."""
     def named(keys):
         return keys[0] if len(keys) == 1 else list(keys)
 
@@ -145,7 +151,19 @@ def settings(pause_key, resume_key, pause_ms, check_pause=True):
         found["pause_ms"] = pause_ms
     if not check_pause:
         found["check_pause"] = False
+    if ignore:
+        found["ignore_areas"] = [ignore]
     return found
+
+
+def area_to_ignore(change, width, height):
+    """For a change small enough to be an overlay or a counter: an inclusive area around it, with a
+    margin for text that grows, cut to the picture. None for anything larger."""
+    left, top, right, bottom = change.box
+    if (right - left) * (bottom - top) > IGNORE_SHARE * change.total:
+        return None
+    return [max(0, left - IGNORE_MARGIN), max(0, top - IGNORE_MARGIN),
+            min(width, right + IGNORE_MARGIN) - 1, min(height, bottom + IGNORE_MARGIN) - 1]
 
 
 def _area(change):
@@ -228,7 +246,13 @@ def report(name, trial, pause_key, resume_key, pause_ms):
         show("After pressing again", trial.after)
         parts.append("Compare the pictures. If the game itself kept going, this key does not pause it (or takes"
                      " longer than watch_ms to): try another.")
-        if trial.came_back:
+        mask = area_to_ignore(trial.leftover, trial.paused.width, trial.paused.height)
+        if trial.came_back and mask:
+            offer("Only if the game held still and just a counter or overlay moved in that small area, these"
+                  " settings fit. ignore_areas leaves that area out of Joshua's check that the game stayed"
+                  " paused, which stays on; if the picture shows the overlay reaching further, widen the area"
+                  " to cover it, and no more:", settings(pause_key, resume_key, pause_ms, ignore=mask))
+        elif trial.came_back:
             offer("Only if the game held still and just a counter, overlay or animated pause screen moved, these"
                   " settings fit:", settings(pause_key, resume_key, pause_ms, check_pause=False))
     elif not trial.came_back:

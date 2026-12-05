@@ -194,6 +194,17 @@ class DifferenceTests(unittest.TestCase):
         change = capture.difference(picture(8, 6), picture(4, 3))
         self.assertEqual((change.pixels, change.box), (12, (0, 0, 4, 3)))
 
+    def test_ignored_areas_do_not_count(self):
+        before, after = picture(8, 6, (2, 1)), picture(8, 6, (5, 4))
+        change = capture.difference(before, after, ignore=((4, 3, 7, 6),))
+        self.assertEqual((change.pixels, change.box), (1, (2, 1, 3, 2)))
+        self.assertIsNone(capture.difference(before, after, ignore=((4, 3, 7, 6), (0, 0, 3, 2))))
+
+    def test_an_ignored_area_past_the_edge_is_cut_to_the_picture(self):
+        before, after = picture(8, 6, (7, 5)), picture(8, 6)
+        self.assertIsNone(capture.difference(before, after, ignore=((6, 4, 900, 900),)))
+        self.assertIsNotNone(capture.difference(before, after, ignore=((900, 0, 950, 6),)))
+
 
 class World:
     """A pretend game under a pretend clock, for trying pause keys.
@@ -241,9 +252,9 @@ class World:
                 self.ran, self.since, self.paused_at = self.game_time(), self.now, None
         return self.send
 
-    def run(self, pause_key=("p",), resume_key=None, watch_ms=3000):
+    def run(self, pause_key=("p",), resume_key=None, watch_ms=3000, ignore=()):
         return trial.run(self.look, self.press, self.stop_when, pause_key, resume_key or pause_key, watch_ms,
-                         clock=self.clock, sleep=self.sleep)
+                         clock=self.clock, sleep=self.sleep, ignore=ignore)
 
 
 class TrialTests(unittest.TestCase):
@@ -283,6 +294,20 @@ class TrialTests(unittest.TestCase):
         self.assertEqual(found.verdict, "changing")
         self.assertEqual(found.leftover.box, (15, 8, 16, 9))
         self.assertIn("x 15-15, y 8-8", self.said(found)[0])
+
+    def test_a_small_changing_area_is_offered_as_one_to_ignore(self):
+        text, _ = self.said(World(overlay=True).run())
+        offered = self.offered(text)
+        self.assertNotIn("check_pause", offered, "the check should stay on")
+        left, top, right, bottom = offered["ignore_areas"][0]
+        self.assertTrue(left <= 15 <= right and top <= 8 <= bottom, offered)
+        self.assertTrue(right <= 15 and bottom <= 8, "cut to the picture")
+        self.assertIn("widen", text)
+
+    def test_an_ignored_overlay_lets_the_pause_be_seen(self):
+        found = World(overlay=True).run(ignore=((15, 8, 16, 9),))
+        self.assertEqual((found.verdict, found.came_back), ("stopped", True))
+        self.assertNotIn("ignore_areas", self.offered(self.said(found)[0]))
 
     def test_every_offer_says_what_to_do_about_a_covering_pause_screen(self):
         for world in (World(), World(overlay=True)):
@@ -549,6 +574,22 @@ class SessionStepTests(unittest.TestCase):
         self.assertEqual(result.warning, session_module.STILL_RUNNING)
         self.assertEqual(result.frame.png, b"two")
 
+    def test_changes_in_an_ignored_area_are_not_a_warning(self):
+        session = self.make(hold="pause_key", pause_key=("p",), pause_ms=20, ignore_areas=((6, 0, 8, 2),))
+        self.frames = [picture(8, 6, (7, 1)), picture(8, 6)]
+        self.assertIsNone(session.step([], settle_ms=0).warning)
+        self.frames = [picture(8, 6, (7, 1)), picture(8, 6, (3, 3))]
+        self.assertEqual(session.step([], settle_ms=0).warning, session_module.STILL_RUNNING)
+
+    def test_a_toggle_out_of_step_is_caught_when_photographing_before_pausing(self):
+        # The game sat at its pause screen when the session began, so the pause key unpaused it.
+        session = self.make(hold="pause_key", pause_key=("esc",), pause_ms=20, capture="before_pause",
+                            ignore_areas=((6, 0, 8, 2),))
+        self.frames = [picture(8, 6, (1, 1)), picture(8, 6, (2, 4), (7, 0)), picture(8, 6, (3, 4))]
+        result = session.step([], settle_ms=0)
+        self.assertEqual(result.warning, session_module.STILL_RUNNING)
+        self.assertIn("repause", result.warning)
+
     def test_can_photograph_before_pausing(self):
         session = self.make(hold="pause_key", pause_key=("p",), pause_ms=20, capture="before_pause")
         self.frames = [frame(b"shown"), frame(b"a"), frame(b"a")]
@@ -616,9 +657,10 @@ class SessionStepTests(unittest.TestCase):
             self.assertEqual(self.events, [])
 
     def test_trying_a_pause_key_waits_for_the_user_and_presses_through_the_guard(self):
-        session = self.make(hold="none")
+        session = self.make(hold="none", ignore_areas=((1, 2, 3, 4),))
 
-        def run(look, press, guard, pause_key, resume_key, watch_ms):
+        def run(look, press, guard, pause_key, resume_key, watch_ms, ignore):
+            self.assertEqual(ignore, ((1, 2, 3, 4),))
             self.assertIsNone(look()[1])
             self.assertEqual(press(pause_key), (True, None))
             return "found"
@@ -803,6 +845,23 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual((games["a"].pause_ms, games["a"].capture), (100, "after_pause"))
         self.assertEqual(games["b"].pause_key, ("ctrl", "p"))
         self.assertEqual(games["b"].resume_key, ("f6",))
+
+    def test_reads_areas_to_ignore_as_inclusive_screenshot_pixels(self):
+        games = self.load({"a": {"exe": "a.exe", "hold": "pause_key", "pause_key": "esc",
+                                 "ignore_areas": [[780, 0, 1279, 15], [0, 700, 9, 719]]},
+                           "b": {"exe": "b.exe", "hold": "none", "ignore_areas": [[1, 2, 1, 2]]},
+                           "c": {"exe": "c.exe", "hold": "freeze"}})
+        self.assertEqual(games["a"].ignore_areas, ((780, 0, 1280, 16), (0, 700, 10, 720)))
+        self.assertEqual(games["b"].ignore_areas, ((1, 2, 2, 3),), "try_pause uses them too")
+        self.assertEqual(games["c"].ignore_areas, ())
+
+    def test_rejects_bad_areas_to_ignore(self):
+        base = {"exe": "a.exe", "hold": "pause_key", "pause_key": "esc"}
+        for areas in ([1, 2, 3, 4], [[1, 2, 3]], [[1, 2, 3, 4, 5]], [[-1, 0, 3, 4]], [[5, 0, 3, 4]],
+                      [[0, 5, 3, 4]], [[0, 0, True, 4]], [[0, 0, 3.5, 4]], [[0, 0, 3, 100000]],
+                      "0,0,3,4", [[0, 0, 1, 1]] * 17):
+            with self.subTest(areas=areas), self.assertRaisesRegex(JoshuaError, "ignore_areas"):
+                self.load({"a": {**base, "ignore_areas": areas}})
 
     def test_reads_a_steam_app_id(self):
         game = self.load({"a": {"exe": "a.exe", "hold": "none", "steam_appid": 12210}})["a"]

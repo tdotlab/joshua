@@ -126,7 +126,10 @@ exclusively, since Windows would otherwise let a second program share it.
 10. For a paused game, take a second picture `pause_ms` later. If it differs, the
     game probably did not pause (or its pause screen moves), and the agent is
     warned. The pictures are compared as PNG bytes, which are identical exactly
-    when the pixels are.
+    when the pixels are; only if they differ and the game has `ignore_areas` are
+    the pixels compared with those areas left out, so a frame counter or
+    performance overlay does not force the check off. With `before_pause` the
+    picture shown was taken before pausing, so two more are taken for the check.
 
 Screen copying is simple and works for windowed and borderless games. It cannot
 see exclusive fullscreen, which is why covered or hidden games yield no picture
@@ -167,7 +170,11 @@ did not change, and the settings are offered unqualified only if movement then
 came back after the second press (ignoring the first half second, when a pause
 screen going away is itself a change). The time of the last change after the key
 suggests `pause_ms`. A changing picture is reported with the area that changed,
-since only the agent can tell an overlay from a running game. Once anything
+since only the agent can tell an overlay from a running game. If that area is
+small (its box at most 2% of the picture), the settings offered leave it out
+through `ignore_areas`, with an 8 pixel margin, rather than turning `check_pause`
+off: the check is what catches a toggle out of step later. The game's own
+`ignore_areas` are left out of every comparison in the trial. Once anything
 interrupts a trial, no further input is sent, even to resume.
 
 An unheld game that this program started also reports how long ago its window

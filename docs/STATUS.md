@@ -23,6 +23,16 @@ has Playwright (the system Python does not).
     kept changing, the report did not mention `"capture": "before_pause"`, and
     the agent's proposed settings lacked it. Every offer of settings mentions it
     now.
+  - Held play in New Vegas with Esc, `before_pause` and `check_pause` off (for
+    the overlay). `mouse_move` turned the camera and W walked the player to the
+    bar, held between steps: camera look works in a 3D window game. The user's
+    saves were unchanged.
+  - The first run began at the Esc pause menu. The agent took it for the main
+    menu and pressed Enter, against the entry's notes, which told it to call
+    `repause`; it never did. A later pause press was swallowed while the menu
+    closed, and `end_session` reported the game paused while it ran. With the
+    check off, nothing in Joshua could notice. `ignore_areas` now leaves the
+    overlay out so the check can stay on; not yet tried in the game.
 - Browser games, 2026-11-27, Playwright 1.65.2:
   - 25 safe tests (the step player against a stand-in page: key and button
     changes, clock slices, look spread, release on failure and its retry,
@@ -31,7 +41,7 @@ has Playwright (the system Python does not).
     Chromium: the hold, exact game time, longer frames, captured-mouse look and
     Esc, contained and reported misbehaviour, WebRTC gone from every frame, the
     memory limit, and no processes left behind. All pass on Windows with the
-    `.venv` Python (159 tests in all, 6 opt-in skipped).
+    `.venv` Python (167 tests in all, 6 opt-in skipped).
   - Linux, python:3.12-slim in Docker, before the audit: the safe tests passed
     (31, Windows ones skipped), root is refused without
     `JOSHUA_BROWSER_NO_SANDBOX=1`, and with it the 7 live tests then present
@@ -43,11 +53,12 @@ has Playwright (the system Python does not).
     0.2 s of real time, mouse look after a click captured the pointer, and
     `end_session` closed the browser. Killing a server outright took Chromium
     with it.
-- Safe tests (system Python, no Playwright): 159 run, 14 skipped (6 opt-in
+- Safe tests (system Python, no Playwright): 167 run, 14 skipped (6 opt-in
   window tests, 8 browser live tests), in about 3 s. They cover step parsing, key
   release logic, the three hold strategies and the order of a whole step (Windows
   calls replaced), pause-key trials against a pretend game and clock, PNG
-  encoding, comparison and corner masking, config and its bounds, the MCP
+  encoding, comparison with ignored areas and corner masking, config and its
+  bounds, the MCP
   protocol including the real server over stdio and HTTP and malformed requests
   (`test_server.py`), whose turn it is (takeover, expiry, a second process), the
   network server's refusals, coordinate mapping, covering-window wording,
@@ -129,8 +140,11 @@ has Playwright (the system Python does not).
 ## Not verified
 
 - `try_pause` set-up where nothing names the likely key.
-- A held real game played from another machine, New Vegas with its Esc settings
-  included.
+- `ignore_areas` on a real game: whether New Vegas's check, with the overlay left
+  out, warns when the toggle is out of step and stays quiet when it is not (a
+  quiet scene may not move enough to show it).
+- What New Vegas's menus and conversations do to the toggle, and `repause`
+  recovery there.
 - Camera look in GTA IV, anything on foot, and a mission to its end.
 - GTA 1 (the 2002 Windows version from Steam, launched directly, before
   `steam_appid` existed) showed its menus, which were captured and driven, then crashed with
@@ -141,8 +155,6 @@ has Playwright (the system Python does not).
   key is therefore still unknown.
 - `"hold": "freeze"`: never run through the full session path or on a real game,
   and whether antivirus software reacts to suspension is unknown.
-- Camera look with `mouse_move` in a 3D window game (it works in the browser
-  scene).
 
 ## Known gaps
 
@@ -150,6 +162,10 @@ has Playwright (the system Python does not).
   to see it in the picture and prefer a dedicated pause key.
 - For a key that left the whole view moving (P in Daggerfall, 26% of pixels),
   the report still prints the conditional `"check_pause": false` settings.
+- An agent told in the notes what the pause menu looks like still misread it and
+  did not call `repause` (above). The still-picture check is the backstop, and it
+  sees only motion: a game out of step in a scene where nothing moves goes
+  unnoticed.
 - Once, Windows refused to bring a freshly launched DOSBox forward and the start
   failed; the retry and later launches worked. The cause was not found.
 - A captured mouse (DOSBox) has no absolute positioning: the agent steers by
@@ -172,9 +188,10 @@ far, since Muse can load Joshua as it is.
 Have an agent in a fresh session set up a game whose pause key nobody has told
 it, from a `"hold": "none"` entry, and fix whatever it trips on.
 
-Have Hermes play New Vegas with its Esc hold from the laptop: whether the camera
-turns with `mouse_move`, what menus and conversations do to the toggle, and
-whether `repause` gets it back in step.
+Have Hermes play New Vegas again with the overlay in `ignore_areas` and the check
+on, starting once at the Esc menu: whether Joshua's warning gets it to call
+`repause`, and what menus and conversations do to the toggle. Then write the
+Joshua skill from what agents actually trip on.
 
 Let an agent play Daggerfall or Redguard from a fresh Claude Code session, and
 see what the notes and tools leave it guessing about.

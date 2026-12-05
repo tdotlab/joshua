@@ -21,6 +21,7 @@ _PAUSE_ONLY = ("pause_key", "resume_key", "pause_ms", "capture", "check_pause")
 MIN_PAUSE_MS, MAX_PAUSE_MS = 20, 2000
 MAX_STARTUP_MS = 120000          # the server answers nothing else while a game starts
 MIN_WIDTH, MAX_WIDTH = 160, 7680  # max_width: screenshots of wider windows are scaled down to it
+MAX_IGNORE_AREAS = 16
 
 
 @dataclass(frozen=True)
@@ -35,6 +36,9 @@ class Game:
     pause_ms: int = 100          # how long the key is held, and how long the game gets to react
     capture: str = "after_pause"
     check_pause: bool = True     # warn if the picture keeps changing after pausing
+    # Boxes (left, top, right, bottom) of screenshot pixels, right and bottom one past the last,
+    # left out of that check and of try_pause: a performance overlay, a clock.
+    ignore_areas: tuple = ()
     launch: bool = True          # False: only attach to a copy the user started
     steam_appid: int | None = None  # start through Steam instead of running exe
     window_title: str | None = None
@@ -147,6 +151,24 @@ def _hold_settings(entry, name):
             "check_pause": _expect(entry, "check_pause", bool, True, name)}
 
 
+def _ignore_areas(entry, name):
+    """[[x_from, y_from, x_to, y_to], ...], inclusive, as try_pause reports them."""
+    areas = entry.get("ignore_areas", [])
+    problem = (f"games.json: {name}.ignore_areas must be a list of up to {MAX_IGNORE_AREAS} areas, each"
+               f" [x_from, y_from, x_to, y_to] in screenshot pixels (whole numbers from 0 to {MAX_WIDTH},"
+               " the ends included)")
+    if not isinstance(areas, list) or len(areas) > MAX_IGNORE_AREAS:
+        raise JoshuaError(problem)
+    boxes = []
+    for area in areas:
+        if (not isinstance(area, list) or len(area) != 4
+                or not all(isinstance(n, int) and not isinstance(n, bool) and 0 <= n <= MAX_WIDTH for n in area)
+                or area[0] > area[2] or area[1] > area[3]):
+            raise JoshuaError(problem)
+        boxes.append((area[0], area[1], area[2] + 1, area[3] + 1))
+    return tuple(boxes)
+
+
 def _steam_appid(entry, launch, name):
     appid = _expect(entry, "steam_appid", int, None, name)
     if appid is None:
@@ -250,7 +272,7 @@ def load(path=None):
             name=name, exe=exe, args=tuple(args), cwd=resolve(cwd) if cwd else exe.parent,
             **holding, launch=launch, steam_appid=_steam_appid(entry, launch, name),
             window_title=_expect(entry, "window_title", str, None, name),
-            startup_ms=startup_ms, max_width=max_width,
+            startup_ms=startup_ms, max_width=max_width, ignore_areas=_ignore_areas(entry, name),
             notes=_expect(entry, "notes", str, "", name),
         )
     return games

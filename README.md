@@ -139,8 +139,10 @@ Know what the result is worth:
   game that keeps running. The agent should look at the pictures.
 - A picture that keeps changing can still be a held game: an animated pause menu,
   or a frame counter drawn on top. The report says where the changes were and, if
-  the picture also moved after the second press, offers settings with
-  `check_pause` off for when only that moved.
+  the picture also moved after the second press, offers settings for when only
+  that moved: for a small area, `ignore_areas` around it, so the pause check
+  stays on for the rest of the picture; otherwise `check_pause` off. Look at the
+  picture and widen the area if the overlay reaches further.
 - A wrong key does whatever it normally does, quick-saving over a save included.
   Try keys the game's controls name, on a save you can lose.
 - If you take focus or press Ctrl+Alt+F12, the trial ends without sending
@@ -167,6 +169,7 @@ use. Set `JOSHUA_GAMES` to keep it elsewhere.
 | `window_title` | none | Text the window title must contain. |
 | `startup_ms` | `3000` | Time the game runs after its window appears, up to 120000. The server answers nothing else meanwhile. |
 | `max_width` | `1280` | Screenshots are scaled down to this width, from 160 to 7680. |
+| `ignore_areas` | `[]` | Up to 16 areas left out of the pause check and of `try_pause`, each `[x_from, y_from, x_to, y_to]` in screenshot pixels, ends included, as `try_pause` reports them: a frame counter or performance overlay. If the window size or `max_width` changes, so do the coordinates. |
 | `notes` | `""` | Controls and goals, shown to the agent. |
 
 With `"hold": "pause_key"` only:
@@ -177,7 +180,7 @@ With `"hold": "pause_key"` only:
 | `resume_key` | the pause key | For games with separate pause and resume keys. Without it, the pause key is a toggle. |
 | `pause_ms` | `100` | How long the key is held, and how long the game then gets to react (20 to 2000). |
 | `capture` | `after_pause` | `before_pause` takes the screenshot just before pausing, for games whose pause screen hides the action. |
-| `check_pause` | `true` | Warn the agent if the picture keeps changing after pausing. Turn off for games with an animated pause screen, or with a live frame counter drawn over them. |
+| `check_pause` | `true` | Warn the agent if the picture keeps changing after pausing, which also catches a toggle out of step (the game was already paused when the session began, or a pause was swallowed). For a frame counter or overlay drawn over the game, prefer `ignore_areas`; turn this off only for an animated pause screen. |
 
 ### Steam games
 
@@ -247,7 +250,7 @@ loading (about 30 seconds the first time): a pause pressed while loading is
 ignored, leaving the toggle out of step. The run used 20000, which was too short;
 40000 has not been tried. The paused screen is dimmed, hence
 `before_pause`. `check_pause` was off because of a live frame counter on the test
-PC. A separate `config.ini` does not separate Steam Cloud: the game could still
+PC (`ignore_areas` did not exist yet). A separate `config.ini` does not separate Steam Cloud: the game could still
 read the account's cloud files. The test ended by killing the game, and those
 files were unchanged; what a normal exit writes to them has not been checked.
 

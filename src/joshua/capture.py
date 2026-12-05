@@ -59,8 +59,12 @@ def _rows(png):
     return zlib.decompress(png[41:41 + length])
 
 
-def difference(before, after):
-    """What changed between two frames, or None if they show the same pixels."""
+def difference(before, after, ignore=()):
+    """What changed between two frames, or None if they show the same pixels.
+
+    ignore: boxes (left, top, right, bottom), right and bottom one past the last, whose
+    pixels are left out, such as a performance overlay. Parts outside the picture are dropped.
+    """
     if before.png == after.png:
         return None
     width, height = after.width, after.height
@@ -68,10 +72,17 @@ def difference(before, after):
         return Change(width * height, width * height, (0, 0, width, height))
     old, new = _rows(before.png), _rows(after.png)
     stride = 1 + width * 3
+    boxes = [(max(0, l), max(0, t), min(width, r), min(height, b)) for l, t, r, b in ignore]
+    boxes = [box for box in boxes if box[0] < box[2] and box[1] < box[3]]
     count, left, top, right, bottom = 0, width, height, 0, 0
     for row in range(height):
         start = row * stride + 1
         was, now = old[start:start + width * 3], new[start:start + width * 3]
+        for l, t, r, b in boxes:
+            if t <= row < b:
+                blank = bytes((r - l) * 3)
+                was = was[:l * 3] + blank + was[r * 3:]
+                now = now[:l * 3] + blank + now[r * 3:]
         if was == now:
             continue
         # Whole rows as integers: a loop over pixels would take most of a second.

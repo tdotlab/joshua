@@ -249,7 +249,7 @@ class Session:
         self._focus()
         time.sleep(FOCUS_SETTLE_SECONDS)
         return trial.run(self._look_while_running, lambda keys: self._press(keys, pause_ms), self._guard,
-                         pause_key, resume_key, watch_ms)
+                         pause_key, resume_key, watch_ms, ignore=self.game.ignore_areas)
 
     def repause(self):
         """Press the pause key once more, for a toggle that got out of step with the game.
@@ -287,6 +287,8 @@ class Session:
         time.sleep(self.hold.ms / 1000)
         later, problem = self._photograph(keep=not self.hold.capture_first)
         if problem or shown is None or later.png == shown.png:
+            return None, None
+        if self.game.ignore_areas and not capture.difference(shown, later, self.game.ignore_areas):
             return None, None
         return STILL_RUNNING, (None if self.hold.capture_first else later)
 
