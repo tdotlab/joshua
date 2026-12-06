@@ -19,11 +19,15 @@ STILL_WITHIN_MS = 1000
 
 
 def still_running(change):
+    left, top, right, bottom = change.box
+    covered = 100 * (right - left) * (bottom - top) / change.total
+    area = "under 1%" if covered < 1 else f"{covered:.0f}%"
     return (f"the picture kept changing for {STILL_WITHIN_MS / 1000:g} s after the game was paused"
-            f" ({capture.describe(change)}), so it may still be running. If the game itself is moving, call"
-            " repause. If only a small area keeps changing, such as a performance overlay or a clock, the game"
-            " is probably paused: do not call repause, and tell the user, who can leave that area out with"
-            " ignore_areas in games.json.")
+            f" ({capture.describe(change)}, a box covering {area} of the picture), so it may still be running."
+            " Judge by the box, not the pixel count: if it covers much of the picture, the game is probably"
+            " still running, even when few pixels changed, so call repause. If it is one small area, such as a"
+            " performance overlay or a clock, the game is probably paused: do not call repause, and tell the"
+            " user, who can leave that area out with ignore_areas in games.json.")
 
 
 class Session:

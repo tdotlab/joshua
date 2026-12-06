@@ -40,6 +40,9 @@ KEYS = {
 # no single scan code, and 0x45 on its own reads as Num Lock.
 VIRTUAL_KEYS = {"pause": 0x13}
 
+# Other spellings agents reach for, as the names above.
+ALIASES = {"escape": "esc"}
+
 # Combinations that would leave the game for the desktop, or trip the abort chord.
 _ALT = {"alt", "rightalt"}
 _CTRL = {"ctrl", "rightctrl"}
@@ -64,6 +67,7 @@ def _names(value, allowed, field, index):
     names = []
     for item in value:
         name = item.strip().lower()
+        name = ALIASES.get(name, name)
         if name not in allowed:
             hint = ", ".join(sorted(allowed))
             raise JoshuaError(f"segment {index}: unknown name {item!r} in {field}. Known: {hint}")

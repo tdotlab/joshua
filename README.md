@@ -405,11 +405,16 @@ What to expect:
 A segment is `{"ms": 300, "keys": ["up"], "buttons": ["left"], "mouse_to": [x, y],
 "mouse_move": [dx, dy]}`; only `ms` is required. `mouse_to` uses screenshot
 pixels, `mouse_move` is relative motion for camera control or a captured mouse.
-Key names include letters, digits, `up`, `enter`, `esc`, `space`, `shift`,
+Key names include letters, digits, `up`, `enter`, `esc` (or `escape`), `space`, `shift`,
 `ctrl`, `alt`, `f1` to `f12` and `pause`; the full list is in
 `src/joshua/timeline.py`. One step is at most 15 seconds and 60 segments.
 Combinations that leave or close the game are refused: Alt with Tab, Esc, Space
 or F4, Ctrl+Esc, and Ctrl+Alt+F12 (the user's abort).
+
+[`skills/joshua/SKILL.md`](skills/joshua/SKILL.md) is an Agent Skill for the
+playing agent: a look, act, check loop and what to do about pause menus,
+warnings, turns, menus and saves. Copy the folder into the agent's skills
+directory. Game-specific facts stay in each game's notes.
 
 ## Behavior to expect
 

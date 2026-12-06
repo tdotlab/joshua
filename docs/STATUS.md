@@ -2,8 +2,9 @@
 
 As of 2026-12-05. Experimental. Registered with Claude Code (user scope) as
 `joshua`, with a local `games.json` listing Daggerfall, Redguard and Fallout:
-New Vegas. The server connects and lists them; no agent has played through that
-registration yet. An agent on another machine has connected over the network.
+New Vegas. The server connects and lists them; Claude Code has not played
+through that registration yet. Also registered with Codex, which has (below). An
+agent on another machine has connected over the network.
 The browser-game backend ([BROWSER.md](BROWSER.md)) is built and tested on
 Windows and in a Linux container; no agent has played a browser game through an
 MCP client yet. The registered command uses the project's `.venv` Python, which
@@ -56,6 +57,14 @@ has Playwright (the system Python does not).
   - In the character-creation menus the mouse pointer resting on a button kept
     the arrow keys from moving the highlight; the menus entry's notes say so.
   - The user's older saves were unchanged.
+- Codex played a modded New Vegas through a temporary stdio client on
+  2026-12-05 (not registered as an MCP server there, and without the skill),
+  reaching character creation's attribute screen. Most time went to the client
+  waiting on its pipe. The few held steps warned nothing, and Steam's recording
+  shows the pause holding between them. In the menus a click was refused because
+  the desktop pointer had left the game while the game's own cursor looked on
+  target; `mouse_to` brought it back. The menus entry's notes and the skill now
+  say so.
 - The settling pause check on New Vegas, 2026-12-05, from the quicksave of that
   run, indoors, with the overlay in `ignore_areas`: attaching and 11 held steps
   warned nothing. A `repause` that put the toggle out of step warned that the
@@ -63,6 +72,31 @@ has Playwright (the system Python does not).
   view), and the next `repause` reported that it held still. No save file changed.
   Steam's start stopped at the game's launcher, where Play had to be clicked
   outside Joshua.
+- Codex (gpt-6-luna, medium effort) played New Vegas through its own
+  registration on 2026-12-05: one small indoor task (go through a named doorway,
+  then face back), from the same quicksave, once without the skill and once with
+  it installed. No step warned and no save file changed.
+  - Without the skill it failed but reported success: 11 steps, about 150 s. It
+    turned to the doorway by the compass, stopped just short of it, then turned
+    round. The last screenshot has no doorway around the view.
+  - With the skill, which it did load, it failed: 19 steps, about 240 s. It did
+    not turn to the doorway first, spent most steps against a dark wall, then
+    took the room it started in for the target. It said it could not claim
+    success.
+  - One run each says nothing either way about the skill. Judge a run by its
+    screenshots, not by the player's report: still seeing both door jambs ahead
+    just before the final turn means it had not gone through.
+- The same doorway task, 2026-12-05, judged by screenshots. Muse (asked by
+  email, no other prompting) ran it three times without the skill and then three
+  times with the skill text pasted into the email: 0 of 6, success reported all
+  six times. Without it, two runs stopped just short and one went to the wrong
+  room. With it, two stopped in the plane of the doorway (counted as failures)
+  and one just short, in smaller, more careful steps. The order was fixed and
+  Muse remembers earlier runs, so the nearer misses may be practice. Codex
+  (gpt-6-luna, xhigh, skill installed) also failed and reported success: it
+  walked at the wrong wall with the compass reading south, then ended in the room
+  it started in. No save file changed. Nothing in the skill makes an agent check
+  that it arrived before saying so.
 - Browser games, 2026-11-27, Playwright 1.65.2:
   - 25 safe tests (the step player against a stand-in page: key and button
     changes, clock slices, look spread, release on failure and its retry,
@@ -83,7 +117,7 @@ has Playwright (the system Python does not).
     0.2 s of real time, mouse look after a click captured the pointer, and
     `end_session` closed the browser. Killing a server outright took Chromium
     with it.
-- Safe tests (system Python, no Playwright): 169 run, 14 skipped (6 opt-in
+- Safe tests (system Python, no Playwright): 170 run, 14 skipped (6 opt-in
   window tests, 8 browser live tests), in about 3 s. They cover step parsing, key
   release logic, the three hold strategies and the order of a whole step (Windows
   calls replaced), pause-key trials against a pretend game and clock, PNG
@@ -187,9 +221,9 @@ has Playwright (the system Python does not).
 
 ## Known gaps
 
-- In a quiet scene a game left running changes very few pixels, so the warning
-  reads "under 0.1%" though the changes span the view. A weak model may take that
-  for the small overlay area the warning also mentions.
+- In a quiet scene a game left running changes very few pixels. The warning now
+  says how much of the picture the box around the changes covers and tells the
+  agent to judge by that; no agent has met the new wording in a live game.
 - `try_pause` cannot tell a pause from a menu that stops the game. The agent has
   to see it in the picture and prefer a dedicated pause key.
 - For a key that left the whole view moving (P in Daggerfall, 26% of pixels),
@@ -220,8 +254,12 @@ far, since Muse can load Joshua as it is.
 Have an agent in a fresh session set up a game whose pause key nobody has told
 it, from a `"hold": "none"` entry, and fix whatever it trips on.
 
-Have Muse play New Vegas again, and write the Joshua skill from what agents
-actually trip on (misjudged turns, false alarms acted on, menus misread).
+The Joshua skill (`skills/joshua/SKILL.md`) has not yet turned a failure into a
+success (above). It now has a "Before you say you made it" section, which
+makes the agent name what in the last screenshot proves it reached the goal,
+and say it is unsure otherwise. That section is untested: nobody has played
+with it yet. Repeat the doorway task, alternating runs with and without the
+skill, and check first whether success reports become honest.
 
 Let an agent play Daggerfall or Redguard from a fresh Claude Code session, and
 see what the notes and tools leave it guessing about.

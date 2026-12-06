@@ -18,6 +18,7 @@ Read [README.md](README.md), then [docs/STATUS.md](docs/STATUS.md).
   `test_server.py` are safe (the first two skip off Windows); `test_live.py` plays `pausebox.py` with real
   input (opt-in); `test_browser_live.py` plays `browserpage.html` headless,
   whenever Playwright is installed
+- `skills/joshua/SKILL.md`: Agent Skill for agents playing through Joshua
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): how it works and why
 - [docs/BROWSER.md](docs/BROWSER.md): browser-game design, measurements and
   what building it found

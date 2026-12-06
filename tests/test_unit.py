@@ -31,6 +31,11 @@ class TimelineTests(unittest.TestCase):
         self.assertEqual(segments[0].keys, ("up", "left"))
         self.assertEqual(segments[1].mouse_to, (10, 21))
 
+    def test_escape_is_esc_under_the_same_rules(self):
+        self.assertEqual(timeline.parse([{"ms": 100, "keys": ["Escape"]}])[0].keys, ("esc",))
+        with self.assertRaises(JoshuaError):
+            timeline.parse([{"ms": 100, "keys": ["alt", "escape"]}])
+
     def test_rejects_bad_steps(self):
         bad = {
             "empty": [],
@@ -580,6 +585,7 @@ class SessionStepTests(unittest.TestCase):
         result = session.step([], settle_ms=0)
         self.assertIn("kept changing", result.warning)
         self.assertIn("within x 0-5, y 3-3", result.warning)  # where, so an overlay can be told apart
+        self.assertIn("a box covering 12% of the picture", result.warning)  # how wide, whatever the pixel count
         self.assertIn("repause", result.warning)
         self.assertGreater(self.events.count("photo"), 3, "it should keep looking before it warns")
 
