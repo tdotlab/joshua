@@ -82,8 +82,11 @@ class BrowserLiveTests(unittest.TestCase):
 
     def test_a_step_runs_exactly_its_game_time(self):
         session, _ = self.start()
+        still = self.step(session, {"ms": 100})
+        self.assertEqual(still.changed, 0.0)
         before = self.page(session)
         result = self.step(session, {"ms": 1000, "keys": ["d"]})
+        self.assertIsNone(result.changed)
         after = self.page(session)
         self.assertEqual((result.played_ms, result.ran_ms), (1000, 1000))
         self.assertAlmostEqual(after["x"], 100, delta=2)  # 100 px a second of game time

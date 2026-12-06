@@ -212,6 +212,7 @@ class Session:
         if not self.process.alive():
             raise JoshuaError("the game is no longer running")
         self.hold.check(segments)
+        previous = self.frame
         self.hwnd = window.find(self.process.pid, self.game.window_title) or self.hwnd
         self._wait_until_idle()
         played, stopped, hidden, frame = 0, None, None, None
@@ -244,10 +245,11 @@ class Session:
             warning, newer = self._check_still(frame)
             if newer:
                 frame = newer
+        changed = capture.visual_change(previous, frame, self.game.ignore_areas) if previous and frame else None
         age = None
         if self.hold.kind == "none" and self.appeared is not None:
             age = round(time.monotonic() - self.appeared)
-        return Result(frame, played, ran, stopped, hidden, self.hold.state(), warning, age)
+        return Result(frame, played, ran, stopped, hidden, self.hold.state(), warning, age, changed=changed)
 
     def try_pause(self, pause_key, resume_key, pause_ms, watch_ms):
         """For setting up an unheld game: see whether a key pauses it. Returns a trial.Trial."""

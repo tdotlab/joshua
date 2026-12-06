@@ -369,6 +369,18 @@ class ServerTests(unittest.TestCase):
         self.assertFalse(self.call("end_session")["isError"])
         self.claim.claim.assert_not_called()
 
+    def test_browser_step_reports_zero_change_only_on_identical_png(self):
+        game = config.BrowserGame(name="web", url="http://127.0.0.1:8000/", origins=("http://127.0.0.1:8000",))
+        session = RealBrowserSession(game)
+        session._player = mock.Mock(played=100, ran=100)
+        same = capture.Frame(b"png-1", 4, 3, 4, 3, False)
+        different = capture.Frame(b"png-2", 4, 3, 4, 3, False)
+        session.frame = same
+        with mock.patch.object(session, "_run", return_value=(same, None)):
+            self.assertEqual(session.step([], settle_ms=0).changed, 0.0)
+        with mock.patch.object(session, "_run", return_value=(different, None)):
+            self.assertIsNone(session.step([], settle_ms=0).changed)
+
 
 if __name__ == "__main__":
     unittest.main()

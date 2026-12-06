@@ -70,10 +70,75 @@ def merge(first, second):
                   (min(boxes[0]), min(boxes[1]), max(boxes[2]), max(boxes[3])))
 
 
+NOTICEABLE_DELTA = 16
+
+
 def _rows(png):
     """The filtered rows of a PNG made by encode_png: a zero byte, then the RGB pixels, for each."""
     length = struct.unpack_from(">I", png, 33)[0]  # after the signature and the 25-byte header
     return zlib.decompress(png[41:41 + length])
+
+
+def _unfiltered_rows(png, width, height):
+    """Decompress unfiltered 8-bit RGB PNG rows made by encode_png, or None for any other PNG bytes."""
+    if len(png) < 45 or png[:8] != b"\x89PNG\r\n\x1a\n" or png[12:16] != b"IHDR":
+        return None
+    if struct.unpack_from(">IIBBBBB", png, 16) != (width, height, 8, 2, 0, 0, 0):
+        return None
+    if png[37:41] != b"IDAT":
+        return None
+    length = struct.unpack_from(">I", png, 33)[0]
+    if 41 + length > len(png):
+        return None
+    try:
+        raw = zlib.decompress(png[41:41 + length])
+    except zlib.error:
+        return None
+    stride = 1 + width * 3
+    if len(raw) != stride * height or any(raw[0::stride]):
+        return None
+    return raw
+
+
+def visual_change(before, after, ignore=(), threshold=NOTICEABLE_DELTA):
+    """Share (0 to 100) of sampled pixels outside ignore boxes that changed by >= threshold, or None."""
+    if before.png == after.png:
+        return 0.0
+    width, height = after.width, after.height
+    if (before.width, before.height) != (width, height):
+        return 100.0
+    old = _unfiltered_rows(before.png, width, height)
+    new = _unfiltered_rows(after.png, width, height)
+    if old is None or new is None:
+        return None
+    stride = 1 + width * 3
+    boxes = [(max(0, l), max(0, t), min(width, r), min(height, b)) for l, t, r, b in ignore]
+    boxes = [box for box in boxes if box[0] < box[2] and box[1] < box[3]]
+    step = 1 if width * height <= 16384 else 4
+    xs = range(0, width, step)
+    total = moved = 0
+    for y in range(0, height, step):
+        row_boxes = [(l, r) for l, t, r, b in boxes if t <= y < b]
+        base = y * stride + 1
+        if not row_boxes:
+            for x in xs:
+                i = base + x * 3
+                total += 1
+                if (abs(old[i] - new[i]) >= threshold
+                        or abs(old[i + 1] - new[i + 1]) >= threshold
+                        or abs(old[i + 2] - new[i + 2]) >= threshold):
+                    moved += 1
+        else:
+            for x in xs:
+                if any(l <= x < r for l, r in row_boxes):
+                    continue
+                i = base + x * 3
+                total += 1
+                if (abs(old[i] - new[i]) >= threshold
+                        or abs(old[i + 1] - new[i + 1]) >= threshold
+                        or abs(old[i + 2] - new[i + 2]) >= threshold):
+                    moved += 1
+    return 0.0 if not total else 100.0 * moved / total
 
 
 def difference(before, after, ignore=()):

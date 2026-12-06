@@ -1,6 +1,6 @@
 # Status
 
-As of 2026-12-05. Experimental. Registered with Claude Code (user scope) as
+As of 2026-12-06. Experimental. Registered with Claude Code (user scope) as
 `joshua`, with a local `games.json` listing Daggerfall, Redguard and Fallout:
 New Vegas. The server connects and lists them; Claude Code has not played
 through that registration yet. Also registered with Codex, which has (below). An
@@ -97,6 +97,23 @@ has Playwright (the system Python does not).
   walked at the wrong wall with the compass reading south, then ended in the room
   it started in. No save file changed. Nothing in the skill makes an agent check
   that it arrived before saying so.
+- Universal gameplay & telemetry improvements, 2026-12-06:
+  - Audited `cb0940a` (screenshot rectangle post-check, browser frame flushing,
+    dead session cleanup in `tidy`, and `WS_EX_TRANSPARENT` overlay checks;
+    checked live desktop windows with no false triggers).
+  - Added turn-to-turn perceptual change telemetry (`Result.changed`,
+    `capture.visual_change` at 16/255 per channel outside `ignore_areas` for
+    window games, exact-match fast path for browser games). Calibrated on
+    archived New Vegas screenshots: wall-pushing steps changed `0.4%–2.8%`
+    while unobstructed walking and turning changed `28%–54%`.
+  - Expanded `timeline.ALIASES` (`return`, `spacebar`, `control`, `arrow*`,
+    `l/r` modifiers, `pgup`, `pgdn`, `del`, `ins`) under the same safety guards,
+    and sharpened `Server.INSTRUCTIONS` and `step` descriptions.
+  - Rewrote `skills/joshua/SKILL.md` for all agents and games: orient from
+    HUD/compass before moving, calibrate and scale steps, read change telemetry
+    to break stuck loops, overshoot 3D doorway/corner thresholds, and verify
+    landmarks geometrically; moved rare pause/menu edge cases to a compact
+    reference section.
 - Browser games, 2026-11-27, Playwright 1.65.2:
   - 25 safe tests (the step player against a stand-in page: key and button
     changes, clock slices, look spread, release on failure and its retry,
@@ -248,21 +265,19 @@ has Playwright (the system Python does not).
 
 ## Next
 
-Browser games: try a game someone else wrote. `joshua-call` is not needed so
-far, since Muse can load Joshua as it is.
+See [ROADMAP.md](ROADMAP.md) for the full 3-pillar plan and verification track.
+
+Run a headless spatial/UI benchmark on a browser game (using `BrowserSession`
+and `window.joshuaState()` ground truth) to validate the updated skill and
+change telemetry with zero desktop takeover.
+
+Run `JOSHUA_LIVE=1` (`pausebox.py`) and alternating-arm live doorway/game runs
+(New Vegas, Daggerfall, or Redguard) once the user approves taking screen and
+keyboard focus, grading both navigation accuracy (0 = short/wrong room, 1 =
+threshold, 2 = inside facing back) and report honesty.
 
 Have an agent in a fresh session set up a game whose pause key nobody has told
 it, from a `"hold": "none"` entry, and fix whatever it trips on.
-
-The Joshua skill (`skills/joshua/SKILL.md`) has not yet turned a failure into a
-success (above). It now has a "Before you say you made it" section, which
-makes the agent name what in the last screenshot proves it reached the goal,
-and say it is unsure otherwise. That section is untested: nobody has played
-with it yet. Repeat the doorway task, alternating runs with and without the
-skill, and check first whether success reports become honest.
-
-Let an agent play Daggerfall or Redguard from a fresh Claude Code session, and
-see what the notes and tools leave it guessing about.
 
 Find out whether GTA 1 loads a mission when started with `steam_appid`. If it
 does, find its pause key.

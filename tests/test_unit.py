@@ -36,6 +36,18 @@ class TimelineTests(unittest.TestCase):
         with self.assertRaises(JoshuaError):
             timeline.parse([{"ms": 100, "keys": ["alt", "escape"]}])
 
+    def test_common_aliases_and_forbidden_alias_combinations(self):
+        parsed = timeline.parse([
+            {"ms": 100, "keys": ["Return", "Spacebar", "Control", "LShift", "ArrowUp", "PgUp", "PgDn", "Del", "Ins"]},
+            {"ms": 100, "keys": ["RAlt"]},
+        ])
+        self.assertEqual(parsed[0].keys, (
+            "enter", "space", "ctrl", "shift", "up", "pageup", "pagedown", "delete", "insert"))
+        self.assertEqual(parsed[1].keys, ("rightalt",))
+        for bad in (["lalt", "tab"], ["control", "escape"], ["rctrl", "lalt", "f12"], ["lalt", "f4"]):
+            with self.subTest(bad=bad), self.assertRaises(JoshuaError):
+                timeline.parse([{"ms": 100, "keys": bad}])
+
     def test_rejects_bad_steps(self):
         bad = {
             "empty": [],
@@ -209,6 +221,20 @@ class DifferenceTests(unittest.TestCase):
         before, after = picture(8, 6, (7, 5)), picture(8, 6)
         self.assertIsNone(capture.difference(before, after, ignore=((6, 4, 900, 900),)))
         self.assertIsNotNone(capture.difference(before, after, ignore=((900, 0, 950, 6),)))
+
+    def test_visual_change_detects_noticeable_differences_and_ignores_noise(self):
+        base = picture(8, 6)
+        self.assertEqual(capture.visual_change(base, picture(8, 6)), 0.0)
+        faint_pixels = bytearray(8 * 6 * 4)
+        faint_pixels[0:3] = b"\x0f\x0f\x0f"  # 15 < NOTICEABLE_DELTA (16)
+        faint = capture.Frame(capture.encode_png(8, 6, faint_pixels), 8, 6, 8, 6, False)
+        self.assertEqual(capture.visual_change(base, faint), 0.0)
+        moved = picture(8, 6, (2, 1))
+        self.assertAlmostEqual(capture.visual_change(base, moved), 100 / 48)
+        self.assertEqual(capture.visual_change(base, moved, ignore=((2, 1, 3, 2),)), 0.0)
+        self.assertEqual(capture.visual_change(base, picture(4, 3)), 100.0)
+        self.assertEqual(capture.visual_change(frame(b"a"), frame(b"a")), 0.0)
+        self.assertIsNone(capture.visual_change(frame(b"a"), frame(b"b")))
 
 
 class World:
@@ -779,6 +805,25 @@ class SessionStepTests(unittest.TestCase):
         with self.assertRaises(JoshuaError):
             self.make(hold="freeze").repause()
 
+    def test_reports_visual_change_after_previous_screenshot(self):
+        session = self.make(hold="none", ignore_areas=((7, 5, 8, 6),))
+        faint_pixels = bytearray(8 * 6 * 4)
+        faint_pixels[0:3] = b"\x0a\x0a\x0a"
+        faint = capture.Frame(capture.encode_png(8, 6, faint_pixels), 8, 6, 8, 6, False)
+        first_pic = picture(8, 6)
+        self.frames = [first_pic, faint, picture(8, 6, (7, 5)), picture(8, 6, (2, 1))]
+        first = session.step([], settle_ms=0)
+        self.assertIsNone(first.changed)
+        session.frame = first.frame
+        second = session.step([], settle_ms=0)
+        self.assertEqual(second.changed, 0.0)
+        session.frame = second.frame
+        ignored = session.step([], settle_ms=0)
+        self.assertEqual(ignored.changed, 0.0)
+        session.frame = ignored.frame
+        moved = session.step([], settle_ms=0)
+        self.assertAlmostEqual(moved.changed, 100 / 47)
+
 
 class ProcessTests(unittest.TestCase):
     def test_a_pausable_game_is_opened_without_the_right_to_suspend_it(self):
@@ -1122,6 +1167,23 @@ class ServerTests(unittest.TestCase):
         said = self.call("look")["content"][0]["text"]
         self.assertNotIn("has not run", said)
         self.assertIn("kept running since", said)
+
+    def test_step_describes_noticeable_change(self):
+        f = frame(b"x")
+        cases = [
+            (None, None),
+            (0.0, "The picture did not change noticeably."),
+            (0.05, "Under 0.1% of the picture changed noticeably."),
+            (1.4, "1.4% of the picture changed noticeably."),
+            (38.2, "38% of the picture changed noticeably."),
+        ]
+        for value, expected in cases:
+            with self.subTest(changed=value):
+                text = self.server._describe(Result(f, 100, 100, state="paused", changed=value))[0]["text"]
+                if expected is None:
+                    self.assertNotIn("noticeably", text)
+                else:
+                    self.assertIn(expected, text)
 
     def test_trying_a_pause_key(self):
         self.call("start_game", game="toy")

@@ -16,3 +16,4 @@ class Result:
     warning: str | None = None
     window_age: int | None = None  # for an unheld game started here: seconds since its window appeared
     reported: str | None = None  # what a browser game's page said: errors and its own state
+    changed: float | None = None  # share of pixels, 0 to 100, that changed noticeably from the previous screenshot

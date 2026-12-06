@@ -21,12 +21,15 @@ INSTRUCTIONS = (
     "Joshua lets you play a game turn by turn: a Windows program, or a web page in a browser Joshua runs."
     " Between steps the game is held still (paused with its own pause key, frozen, or for a browser game by"
     " stopping its clock) and runs only during `step`, so there is no time pressure while you"
-    " think; start_game says if a game is not held. Look at each screenshot, decide, then send a short step."
-    " Start with short steps (200-500 ms) until you know how the game responds. Taps need about 80 ms to"
-    " register. If a step reports that it stopped early or has no screenshot, the user may be using the"
-    " computer: do not retry in a loop. Only games the user listed can be played. To set up a new real-time"
-    " game, the user lists it with \"hold\": \"none\"; try_pause then finds its pause settings, which the"
-    " user must approve before games.json changes."
+    " think; start_game says if a game is not held. First orient from the HUD, compass, map, or view before"
+    " moving, and start with short steps (200-500 ms; taps need about 80 ms) until you know how the game"
+    " responds. Check each step's picture-change report alongside the screenshot: if an attempted move or"
+    " menu press barely changed the picture, you are blocked or the input had no effect. In first-person"
+    " views, walk a little past doorways and corners after their edges leave the screen, and verify arrival"
+    " from landmarks in the final screenshot. If a step reports that it stopped early or has no screenshot,"
+    " the user may be using the computer: do not retry in a loop. Only games the user listed can be played."
+    " To set up a new real-time game, the user lists it with \"hold\": \"none\"; try_pause then finds its"
+    " pause settings, which the user must approve before games.json changes."
 )
 
 HANDOVER_SECONDS = 300    # a network player quiet this long may be replaced by another
@@ -73,7 +76,8 @@ TOOLS = [
                      "additionalProperties": False}},
     {"name": "step",
      "description": "Let the game run, play the input segments in order, hold it still again and return a"
-                    " screenshot. All keys and buttons are released at the end. To just let time pass, send"
+                    " screenshot (and when available, how much the picture changed noticeably from the previous"
+                    " screenshot). All keys and buttons are released at the end. To just let time pass, send"
                     " one segment with only ms. The pause key of a game held by pausing cannot be used. Start"
                     " with short steps (200-500 ms) until you know how the game responds; a tap needs about 80"
                     " ms. If input stopped early or there is no screenshot, the user may be using the computer:"
@@ -126,6 +130,16 @@ def _text(message):
 
 def _image(frame):
     return {"type": "image", "data": base64.b64encode(frame.png).decode("ascii"), "mimeType": "image/png"}
+
+
+def _describe_change(changed):
+    if changed == 0:
+        return "The picture did not change noticeably."
+    if changed < 0.1:
+        return "Under 0.1% of the picture changed noticeably."
+    if changed < 10:
+        return f"{changed:.1f}% of the picture changed noticeably."
+    return f"{changed:.0f}% of the picture changed noticeably."
 
 
 def _number(value, field, low, high):
@@ -264,6 +278,8 @@ class Server:
         content = []
         if result.frame:
             lines.append(f"Screenshot is {result.frame.width}x{result.frame.height}.")
+            if result.changed is not None:
+                lines.append(_describe_change(result.changed))
             if result.frame.blank:
                 lines.append("It is entirely black. If that is unexpected, the game may be in exclusive"
                              " fullscreen, which cannot be captured; ask the user to run it windowed.")
@@ -303,6 +319,7 @@ class Server:
 
     def _started(self, game, result):
         self.owner, self._left = self._caller, False
+        result.changed = None
         content = self._describe(result)
         if game.notes:
             content.append(_text(f"Notes for {game.name}: {game.notes}"))

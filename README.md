@@ -407,8 +407,11 @@ What to expect:
 A segment is `{"ms": 300, "keys": ["up"], "buttons": ["left"], "mouse_to": [x, y],
 "mouse_move": [dx, dy]}`; only `ms` is required. `mouse_to` uses screenshot
 pixels, `mouse_move` is relative motion for camera control or a captured mouse.
-Key names include letters, digits, `up`, `enter`, `esc` (or `escape`), `space`, `shift`,
-`ctrl`, `alt`, `f1` to `f12` and `pause`; the full list is in
+Each `step` also reports how much of the picture changed noticeably since the
+previous screenshot when comparable, helping detect blocked movement or ignored
+menu presses. Key names include letters, digits, `up`, `enter` (or `return`),
+`esc` (or `escape`), `space`, `shift`, `ctrl` (or `control`), `alt`, `f1` to
+`f12`, and `pause`, plus standard arrow/modifier aliases; the full list is in
 `src/joshua/timeline.py`. One step is at most 15 seconds and 60 segments.
 Combinations that leave or close the game are refused: Alt with Tab, Esc, Space
 or F4, Ctrl+Esc, and Ctrl+Alt+F12 (the user's abort).
@@ -460,7 +463,7 @@ python -m unittest discover -s tests -p "test_browser*.py" -v
 
 On Linux only the platform-neutral tests run; the Windows ones skip.
 
-Design: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+Design: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Status: [docs/STATUS.md](docs/STATUS.md). Roadmap: [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ## License
 

@@ -41,7 +41,26 @@ KEYS = {
 VIRTUAL_KEYS = {"pause": 0x13}
 
 # Other spellings agents reach for, as the names above.
-ALIASES = {"escape": "esc"}
+ALIASES = {
+    "escape": "esc",
+    "return": "enter",
+    "spacebar": "space",
+    "control": "ctrl",
+    "lctrl": "ctrl",
+    "rctrl": "rightctrl",
+    "lshift": "shift",
+    "rshift": "rightshift",
+    "lalt": "alt",
+    "ralt": "rightalt",
+    "arrowup": "up",
+    "arrowdown": "down",
+    "arrowleft": "left",
+    "arrowright": "right",
+    "pgup": "pageup",
+    "pgdn": "pagedown",
+    "del": "delete",
+    "ins": "insert",
+}
 
 # Combinations that would leave the game for the desktop, or trip the abort chord.
 _ALT = {"alt", "rightalt"}

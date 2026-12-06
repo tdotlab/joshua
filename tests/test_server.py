@@ -127,6 +127,18 @@ class ProtocolTests(unittest.TestCase):
         self.assertEqual(replies[1], {"jsonrpc": "2.0", "id": 8, "result": {}})
 
 
+    def test_takeover_start_game_omits_previous_step_change(self):
+        self.server.handle(request("tools/call", {"name": "start_game", "arguments": {"game": "web"}}), client="a")
+        self.server.leave("a")
+        with mock.patch.object(self.server.session, "step",
+                               return_value=Result(self.server.session.frame, 0, 100, state="clock", changed=25.0)):
+            reply = self.server.handle(request("tools/call", {"name": "start_game", "arguments": {"game": "web"}}),
+                                       client="b")
+        text = reply["result"]["content"][0]["text"]
+        self.assertFalse(reply["result"]["isError"])
+        self.assertNotIn("noticeably", text)
+
+
 class TidyTests(unittest.TestCase):
     def setUp(self):
         QuietSession.closed = []

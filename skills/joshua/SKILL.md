@@ -1,103 +1,81 @@
 ---
 name: joshua
-description: How to play a game through the Joshua MCP server (start_game, step, repause, look, end_session) without getting lost, fighting the pause, or misjudging turns. Use whenever you play, or are about to play, a game with Joshua's tools.
+description: How to play a game through the Joshua MCP server (start_game, step, repause, look, end_session) without getting lost, fighting the pause, misjudging turns, or claiming unfinished goals. Use whenever you play, or are about to play, a game with Joshua's tools.
 ---
 
 # Playing a game with Joshua
 
-Joshua holds the game still between your steps. You have as much time to think
-as you want. Slow and careful wins; fast and confident gets lost.
+Joshua holds the game still between steps, so take your time to read the screen
+and plan. Do not write step-by-step narration unless helpful—orient first, move
+deliberately, and verify outcomes visually.
 
 ## Before you start
 
-Use one connection for the whole game. If your client opens a new MCP session
-partway through, Joshua sees a second player and turns you away.
+Use one MCP connection for the whole session; opening a second looks like
+another player and gets refused. Read the game's notes returned by `start_game`:
+they hold game-specific controls, turn calibration, and safe-play rules, and
+override this skill wherever they disagree.
 
-Read the notes that start_game returns. They hold this game's own facts: keys,
-how far a mouse movement turns the camera, what is safe to touch. Where the
-notes and this skill disagree, the notes win.
+## Every turn
 
-## Every turn, the same loop
+1. **Orient before moving.** Read the HUD, compass, map, coordinates, or room
+   layout before pressing movement keys. If the task names a direction or target,
+   turn to face or locate it first—never walk toward a dark wall just because it
+   is what you happen to face at spawn.
+2. **Calibrate, then scale.** Start with a short probe (`200-400 ms` of movement,
+   `~80-100 ms` for a tap) to see how far one step goes. Once clear, use longer
+   (`500-1500 ms`) or multi-segment steps on open paths, and drop back to short
+   steps near doors, ledges, hazards, or tight turns.
+3. **Read the change figure alongside the picture.** `step` reports how much of
+   the picture changed noticeably since the previous screenshot:
+   - `"The picture did not change noticeably"` (`0%`) means the input did nothing
+     (wrong focus, a hovered pointer overriding arrow keys, or a limit reached).
+   - `~0.2-5%` fits a cursor or menu highlight moving, **not** walking or
+     turning in a world.
+   - Unobstructed movement or camera turns in a 2D or 3D world normally change
+     **`15-60%+`** of the picture. If you walked or turned in a world and **under
+     ~5%** changed, you are **blocked** by a wall, obstacle, or closed door: stop
+     pushing forward, back up or turn wide (`>= 45°`), and never shuffle
+     slightly left/right into the same surface more than twice.
 
-1. Look at the screenshot. Write one line: what you see.
-2. Write one line: what you will do, and what the next screenshot should show.
-3. Send one small step: 200 to 500 ms of movement, or about 100 ms for a tap.
-4. Compare the new screenshot with what you expected. Did it happen?
+## 3D & scrolling camera thresholds
 
-If the same action changed nothing twice in a row, do not send it a third
-time. Try something different, or tell the user. Put several actions in one
-step only after you have seen each one work on its own.
-
-## If you see this, do that
-
-**A step's screenshot shows the game's pause menu** (Continue, Save, Load,
-Quit and so on). The pause is out of step. Call repause once, then read its
-reply. Do not press Enter, click, or choose anything in that menu. It is not
-the main menu, and nothing in it needs doing. A repause screenshot may show the
-menu anyway; the repause reply says whether that is expected.
-
-**A step says "Warning: the picture kept changing".** Read the part in
-brackets. It ends with how much of the picture the box around the changes
-covers; judge by that, not by the share of pixels. Then decide:
-- The box covers much of the picture, even if very few pixels changed: the game
-  is probably still running. Call repause once.
-- The box is one small area, such as a corner with numbers or a clock: the game
-  is paused. Do not call repause. Mention it to the user once and carry on.
-
-Never call repause twice in a row without reading the reply in between: each
-call flips the pause. When a repause reply says the picture held still, the
-game is paused. Stop there. If the repause reply warns too, that repause
-probably un-paused a game that was already paused: call repause one more time,
-then stop and tell the user.
-
-**You need to turn.** Do not judge a turn by how the screenshot looks; small
-turns look big. Use the turn figure in the game's notes and do the arithmetic,
-then check against something fixed, such as a compass on screen. If the notes
-give no figure, measure one: repeat the same mouse_move, for example [100, 0],
-and count how many it takes to come back to the same view. 360 degrees divided
-by that count is the size of one.
-
-**You are walking indoors.** Use short steps. If a step of walking barely
-changes the picture, you are against a wall or a closed door: turn or use it,
-do not keep walking.
-
-**A menu is open.** Before you confirm anything (Enter, e, a click), find the
-highlighted item in the screenshot and name it. If it is not the one you want,
-move the highlight first. If the arrow keys stop moving the highlight, the mouse
-pointer may be resting on an item: move it away with mouse_move, for example
-[0, 400].
-
-**A click is refused because the mouse pointer is not over the game.** Some
-games draw their own cursor, which can look on target while the real pointer is
-outside the window. Send mouse_to with the middle of the screenshot, aim again,
-then click.
-
-**Anything to do with saves.** Never overwrite, delete or load a save, and stay
-out of save and load menus, unless the user or the game's notes say otherwise.
-
-**A step stopped early, or has no screenshot.** The user is probably using the
-computer. Do not retry. Tell the user and wait for them.
-
-**"Another player is using Joshua".** Do not retry in a loop. Tell the user.
-
-## When to stop and report
-
-Stop and tell the user what you see, in plain words, when you are lost, when a
-screen you do not recognize is up, when the pause still seems wrong after two
-repauses, or when three different tries at the same thing all failed. A short report is
-worth more than a long loop.
+- **Doorways and corners:** In first-person and close views, doorframes, corners,
+  and ledges leave the edges of the screen **before** your body clears them, so
+  the space beyond fills the whole viewport while you are still short of or
+  standing inside the opening. Walk **1-2 extra steps past** where the frame
+  leaves view before stopping or turning.
+- **Turning:** Small turns look big in one frame. Use the turn calibration in the
+  game's notes and verify against a compass or fixed landmark; if the notes give
+  none, measure one by repeating the same `mouse_move` (e.g. `[100, 0]`) until a
+  landmark returns (`360° / count`).
 
 ## Before you say you made it
 
-Do not report success because the last step should have worked. Look at the
-last screenshot and name what in it proves you reached the goal: the doorway
-behind you, the room you were sent to, the object you were meant to face. If
-the goal asks you to stand somewhere, check with a turn or a look that you are
-past it, not on it or short of it. If nothing in the picture proves it, say you
-are not sure and describe what you see. "I think I made it, here is what I see"
-is a good report; "Succeeded" with no proof is a bad one.
+Never claim success from dead reckoning ("those steps should have got me
+there"). Name concrete landmarks in the **final** screenshot that **cannot
+appear if you stopped short**—for example, after crossing a doorway and turning
+around, *both* doorposts and the new room's interior walls frame the old room in
+the middle. If the view is dark or ambiguous, take one check step or turn, or
+tell the user `"I'm not sure — here is what I see"`.
 
-## Finishing
+## Menus, pause & safety reference
 
-Call end_session when you are done. Leave the game open unless the user asked
-you to close it.
+- **Menus & pointers:** Name the highlighted item before confirming (`enter`,
+  `e`, or click). If arrow keys report no change, move a hovered mouse pointer
+  away (`mouse_move: [0, 400]`). If a click is refused because the OS pointer
+  left the window while the game's drawn cursor looks on target, send `mouse_to`
+  to the center of the screenshot, re-aim with `mouse_move`, and click.
+- **Pause menu & warnings (`pause_key` games):** If a step's screenshot shows
+  the pause menu (Continue, Save, Load, Quit), call `repause` once—never click
+  or press Enter in it. On `"Warning: the picture kept changing"`, check the
+  bounding-box share in brackets: a wide box means the game is still running
+  (call `repause` once and read its reply); a small corner box is an overlay (do
+  not `repause`, mention once). Never call `repause` twice without reading the
+  reply; if `repause` warns too, call `repause` once more so the game stays
+  paused, then stop and tell the user.
+- **Saves, interruptions & finishing:** Never overwrite, delete, or load saves
+  unless the user or notes allow it. Stop and tell the user if a step stops
+  early, has no screenshot, says another player is using Joshua, or three
+  different tries fail. Call `end_session` when done, leaving the game open
+  unless asked to close it.

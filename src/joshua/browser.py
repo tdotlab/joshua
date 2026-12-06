@@ -366,6 +366,7 @@ class BrowserSession:
             raise JoshuaError(f"the browser is no longer running ({self._dead or 'closed'}); call start_game"
                               " again")
         self._player.check(segments)
+        previous = self.frame
         game_seconds = (sum(segment.ms for segment in segments) + settle_ms) / 1000
         seconds = max(STEP_SECONDS, STEP_SECONDS_PER_GAME_SECOND * game_seconds)
         try:
@@ -375,7 +376,8 @@ class BrowserSession:
                 raise
             why = str(error)
             return Result(None, self._player.played, self._player.ran, why, why, "exited")
-        return Result(frame, self._player.played, self._player.ran, state="clock", reported=reported)
+        changed = (0.0 if previous.png == frame.png else None) if previous and frame else None
+        return Result(frame, self._player.played, self._player.ran, state="clock", reported=reported, changed=changed)
 
     def repause(self):
         raise JoshuaError("browser games are held by their clock, so there is no pause key to press again")
