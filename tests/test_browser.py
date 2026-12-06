@@ -10,6 +10,7 @@ from unittest import mock
 
 import support  # noqa: F401  (the import path)
 from joshua import JoshuaError, browser, capture, config, timeline
+from joshua.browser import BrowserSession as RealBrowserSession
 from joshua.result import Result
 from joshua.server import Server
 
@@ -119,6 +120,32 @@ class PlayerTests(unittest.TestCase):
         page.fail_on = None
         made.play(segments({"ms": 50}), settle_ms=0)
         self.assertEqual(made.ran, 50)
+
+    def test_long_frames_advance_each_segment_before_releasing_input(self):
+        page = FakePage()
+        made = player(page, frame_ms=100)
+        made.play(segments({"ms": 30, "keys": ["d"], "buttons": ["left"]},
+                           {"ms": 40, "keys": ["w"]}), settle_ms=20)
+        self.assertEqual(page.log, [("key.down", "KeyD"), ("mouse.down", "left"),
+                                    ("clock.fast_forward", 30), ("key.up", "KeyD"),
+                                    ("mouse.up", "left"), ("key.down", "KeyW"),
+                                    ("clock.fast_forward", 40), ("key.up", "KeyW"),
+                                    ("clock.fast_forward", 20)])
+        self.assertEqual((made.played, made.ran), (70, 90))
+
+    def test_long_frame_is_flushed_before_pointer_events_and_final_release(self):
+        page = FakePage()
+        made = player(page, locked=True, frame_ms=100)
+        made.play(segments({"ms": 30, "keys": ["d", "w"]},
+                           {"ms": 30, "keys": ["w", "d"]},
+                           {"ms": 30, "keys": ["d", "w"], "mouse_to": [10, 20]},
+                           {"ms": 30, "keys": ["d", "w"], "mouse_move": [2, 0]}), settle_ms=0)
+        self.assertEqual(page.log, [("key.down", "KeyD"), ("key.down", "KeyW"),
+                                    ("clock.fast_forward", 60), ("mouse.move", 10, 20),
+                                    ("clock.fast_forward", 30), ("look", 2, 0),
+                                    ("clock.fast_forward", 30), ("key.up", "KeyW"),
+                                    ("key.up", "KeyD")])
+        self.assertEqual((made.played, made.ran), (120, 120))
 
     def test_longer_frames_jump_one_frame_at_a_time(self):
         page = FakePage()
@@ -244,6 +271,22 @@ class StartTests(unittest.TestCase):
         self.assertEqual([session.alive() for session in self.tried], [False, False])
 
 
+class OfflineBrowserAvailabilityTests(unittest.TestCase):
+    def test_offline_browser_skips_when_chromium_cannot_launch(self):
+        import test_browser_offline
+
+        for message in ("Executable doesn't exist", "sandbox unavailable"):
+            with self.subTest(message=message):
+                playwright = mock.MagicMock()
+                playwright.chromium.launch.side_effect = RuntimeError(message)
+                starter = mock.MagicMock()
+                starter.start.return_value = playwright
+                with mock.patch.object(test_browser_offline, "sync_playwright", return_value=starter):
+                    with self.assertRaisesRegex(unittest.SkipTest, message):
+                        test_browser_offline.OfflineBrowserTests.setUpClass()
+                playwright.stop.assert_called_once()
+
+
 class FakeBrowserSession:
     started = []
 
@@ -290,6 +333,23 @@ class ServerTests(unittest.TestCase):
 
     def call(self, name, **arguments):
         return self.server.handle(request("tools/call", {"name": name, "arguments": arguments}))["result"]
+
+    def test_tidy_stops_a_dead_browser_sessions_real_worker(self):
+        game = config.BrowserGame(name="web", url="http://127.0.0.1:8000/",
+                                  origins=("http://127.0.0.1:8000",))
+        session = RealBrowserSession(game)
+        self.addCleanup(session.close)
+        session._dead = "page crashed"
+        self.server.session = session
+        with mock.patch.object(session, "_shut") as shut, mock.patch.object(session, "_sweep") as sweep:
+            self.server.tidy()
+        session._worker._thread.join(timeout=2)
+        self.assertIsNone(self.server.session)
+        self.assertTrue(session._closed)
+        self.assertTrue(session._watching.is_set())
+        self.assertFalse(session._worker._thread.is_alive())
+        shut.assert_called_once()
+        sweep.assert_called_once()
 
     def test_a_browser_game_gets_a_browser_and_no_screen_claim(self):
         started = self.call("start_game", game="web")

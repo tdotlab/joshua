@@ -145,7 +145,7 @@ class Server:
         self.session = None
         self.owner = None   # the client playing the current game
         self._caller = None  # the client whose call is being answered
-        self._left = False   # the owner disconnected
+        self._left = False   # the owner explicitly ended its network session
         self._used = 0.0     # when the owner last called
         self._clock = clock
         self._claim = lock  # made when a window game first needs it
@@ -204,7 +204,7 @@ class Server:
         return Session
 
     def leave(self, client):
-        """A network client disconnected. Its game stays held for whoever takes it over."""
+        """An HTTP session was explicitly ended. Its game stays held for takeover."""
         with self._turn:
             if self.session and client == self.owner:
                 self._left = True
@@ -217,7 +217,7 @@ class Server:
             if not self.session:
                 return
             if not self.session.process.alive():
-                self._release()
+                self._let_go()
             elif self.owner is not None and self._clock() - self._used >= ABANDONED_SECONDS:
                 self._let_go()
         except Exception:  # report, let go of the game as well as can be, keep serving
@@ -368,8 +368,10 @@ class Server:
         return [_text(said), _image(session.frame)]
 
     def tool_end_session(self, close_game=False):
+        if not isinstance(close_game, bool):
+            raise JoshuaError("close_game must be a boolean")
         self._require_session()
-        return [_text(f"Session ended: {self._let_go(bool(close_game))}.")]
+        return [_text(f"Session ended: {self._let_go(close_game)}.")]
 
     def shutdown(self):
         with self._turn:

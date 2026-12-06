@@ -117,8 +117,7 @@ def _shows_pixels(hwnd):
         return False
     style = api.GetWindowLongW(hwnd, api.GWL_EXSTYLE)
     if style & api.WS_EX_LAYERED:
-        if style & api.WS_EX_TRANSPARENT:
-            return False  # click-through overlays (graphics drivers and the like)
+        # Click-through affects input, not whether an overlay can show pixels.
         alpha, flags = w.BYTE(), w.DWORD()
         if (api.GetLayeredWindowAttributes(hwnd, None, ctypes.byref(alpha), ctypes.byref(flags))
                 and flags.value & api.LWA_ALPHA and not alpha.value & 0xFF):
@@ -144,23 +143,29 @@ def _on_screen(area):
     return left >= x and top >= y and left + width <= x + wide and top + height <= y + high
 
 
-def window_above(hwnd, pid):
+def window_above(hwnd, pid, area=None):
     """What lies over the game according to the window order, or None.
 
+    When area is given, also checks that the window's client area still matches it.
     Sends no messages, so it is safe to call while the game is frozen.
     """
-    area = client_area(hwnd)
-    if not area or area[2] <= 0 or area[3] <= 0:
+    current = client_area(hwnd)
+    if not current or current[2] <= 0 or current[3] <= 0:
         return "the game window has no visible area"
-    if not _on_screen(area):
+    target = current if area is None else area
+    if target[2] <= 0 or target[3] <= 0:
+        return "the game window has no visible area"
+    if not _on_screen(target):
         return "part of it is off the screen"
     above = api.GetWindow(hwnd, api.GW_HWNDPREV)
     for _ in range(10000):  # the order can change under us; never loop forever
         if not above:
             break
-        if owner(above) != pid and _shows_pixels(above) and _overlaps(above, area):
+        if owner(above) != pid and _shows_pixels(above) and _overlaps(above, target):
             return COVERED
         above = api.GetWindow(above, api.GW_HWNDPREV)
+    if area is not None and current != area:
+        return "the game window moved or changed size"
     return None
 
 
@@ -170,7 +175,7 @@ def window_at_points(hwnd, pid, points=9):
     Catches system surfaces such as notifications that the window order omits.
     """
     area = client_area(hwnd)
-    if not area:
+    if not area or area[2] <= 0 or area[3] <= 0:
         return "the game window has no visible area"
     left, top, width, height = area
     for row in range(points):

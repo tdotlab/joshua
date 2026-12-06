@@ -176,6 +176,10 @@ class Player:
         keys, buttons = [], []
         try:
             for segment in segments:
+                # Keep a partial frame across identical input, but play it before
+                # any event changes what the page sees.
+                if set(keys) != set(segment.keys) or set(buttons) != set(segment.buttons) or segment.mouse_to:
+                    self._catch_up()
                 for key in [key for key in keys if key not in segment.keys]:
                     self.page.keyboard.up(KEYS[key])
                     keys.remove(key)  # only once it is up: a failed release is tried again below
@@ -195,6 +199,7 @@ class Player:
                         self.page.mouse.down(button=button)
                 self.advance(segment.ms, segment.mouse_move)
                 self.played += segment.ms
+            self._catch_up()
         finally:
             self.release(keys, buttons)
         self.advance(settle_ms)
@@ -228,6 +233,7 @@ class Player:
             self._tick(part)
 
     def _look(self, dx, dy):
+        self._catch_up()
         if self.look(dx, dy):
             return
         # Nothing holds the pointer: move it instead, staying on the page.

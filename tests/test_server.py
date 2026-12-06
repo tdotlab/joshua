@@ -55,6 +55,28 @@ class ProtocolTests(unittest.TestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
 
+    def test_end_session_rejects_non_boolean_close_game_without_closing(self):
+        self.server.handle(request("tools/call", {"name": "start_game", "arguments": {"game": "web"}}))
+        session = self.server.session
+        for value in ("false", "true", 0, 1, None, [], {}):
+            with self.subTest(value=value):
+                reply = self.server.handle(request("tools/call", {"name": "end_session",
+                                           "arguments": {"close_game": value}}))["result"]
+                self.assertTrue(reply["isError"])
+                self.assertIs(self.server.session, session)
+                self.assertEqual(QuietSession.closed, [])
+
+    def test_end_session_passes_only_actual_booleans_to_close(self):
+        for value in (False, True):
+            with self.subTest(value=value):
+                self.server.handle(request("tools/call", {"name": "start_game", "arguments": {"game": "web"}}))
+                session = self.server.session
+                with mock.patch.object(session, "close", wraps=session.close) as close:
+                    reply = self.server.handle(request("tools/call", {"name": "end_session",
+                                               "arguments": {"close_game": value}}))["result"]
+                self.assertFalse(reply["isError"])
+                close.assert_called_once_with(close_game=value)
+
     def test_params_that_are_not_an_object_are_refused(self):
         for method in ("initialize", "tools/call", "tools/list", "ping"):
             for params in ("x", [1], 5, True):
@@ -115,6 +137,14 @@ class TidyTests(unittest.TestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
         self.server.handle(request("tools/call", {"name": "start_game", "arguments": {"game": "web"}}))
+
+    def test_dead_browser_is_closed_and_forgotten_by_tidy(self):
+        session = self.server.session
+        session.dead = True
+        self.server.tidy()
+        self.assertEqual(QuietSession.closed, [session])
+        self.assertIsNone(self.server.session)
+        self.assertIsNone(self.server.owner)
 
     def test_a_session_that_fails_while_being_tidied_is_still_closed(self):
         session = self.server.session

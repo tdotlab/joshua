@@ -166,7 +166,35 @@ class OnePlayerTests(Players):
         self.assertEqual(FakeSession.closed, [False])
         self.assertEqual(self.server.session.game.name, "other")
 
-    def test_a_player_who_disconnects_can_be_replaced_at_once(self):
+    def test_http_delete_marks_the_held_session_available_without_a_socket(self):
+        self.call("a", "start_game", game="toy")
+        session = self.server.session
+        http = network.NetworkServer.__new__(network.NetworkServer)
+        http.player = self.server
+        http.clients = {"a": None}
+        http._clients_lock = threading.Lock()
+        handler = network._Handler.__new__(network._Handler)
+        handler.server = http
+        handler.headers = {"Mcp-Session-Id": "a"}
+        handler._reply = mock.Mock()
+        handler._delete()
+        handler._reply.assert_called_once_with(200)
+        self.assertNotIn("a", http.clients)
+        self.assertFalse(self.call("b", "start_game", game="toy")["isError"])
+        self.assertIs(self.server.session, session)
+
+    def test_a_network_session_requires_explicit_leave_or_idle_timeout(self):
+        self.call("a", "start_game", game="toy")
+        session = self.server.session
+        # Losing an HTTP socket is not a session termination signal; no leave is sent.
+        self.clock.now += HANDOVER_SECONDS - 1
+        self.assertTrue(self.call("b", "start_game", game="toy")["isError"])
+        self.assertIs(self.server.session, session)
+        self.clock.now += 1
+        self.assertFalse(self.call("b", "start_game", game="toy")["isError"])
+        self.assertIs(self.server.session, session)
+
+    def test_a_player_who_explicitly_ends_the_http_session_can_be_replaced_at_once(self):
         self.call("a", "start_game", game="toy")
         self.server.leave("b")
         self.assertTrue(self.call("b", "start_game", game="toy")["isError"])
@@ -227,6 +255,13 @@ class OnePlayerTests(Players):
             self.assertTrue(self.call("a", "start_game", game="toy")["isError"])
         self.assertTrue(self.free())
         self.assertFalse(self.call("b", "start_game", game="toy")["isError"])
+
+
+class NetworkDocumentationTests(unittest.TestCase):
+    def test_connection_close_is_not_documented_as_session_termination(self):
+        readme = (support.PROJECT / "README.md").read_text(encoding="utf-8")
+        self.assertTrue("Closing an HTTP connection does not end its MCP session" in readme,
+                        "README must distinguish socket closure from MCP session termination")
 
 
 class AddressTests(unittest.TestCase):

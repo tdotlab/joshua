@@ -418,7 +418,7 @@ class SessionTests(unittest.TestCase):
             asked.update(options, area=area)
             return frame(b"x")
 
-        with mock.patch.object(session, "_obstruction", lambda: None), \
+        with mock.patch.object(session, "_obstruction", lambda *_: None), \
                 mock.patch("joshua.window.client_area", lambda _: (1, 2, 3, 4)), \
                 mock.patch("joshua.window.dpi", lambda _: 144), \
                 mock.patch("joshua.capture.grab", grab):
@@ -429,11 +429,70 @@ class SessionTests(unittest.TestCase):
         session = Session.__new__(Session)
         session.hwnd = 1
         session.game = game()
-        with mock.patch.object(session, "_obstruction", lambda: None), \
+        with mock.patch.object(session, "_obstruction", lambda *_: None), \
                 mock.patch("joshua.window.client_area", lambda _: None), \
                 mock.patch("joshua.capture.grab") as grab:
             self.assertEqual(session._photograph(), (None, "the game window has no visible area"))
         grab.assert_not_called()
+
+    def test_a_window_that_moves_before_grab_is_not_photographed(self):
+        session = Session(game(), mock.Mock(pid=1), launched=True)
+        session.hwnd = 1
+        areas = [(0, 0, 100, 100), (50, 50, 100, 100)]
+        with mock.patch("joshua.window.client_area", lambda _: areas.pop(0)), \
+                mock.patch("joshua.window.is_foreground", lambda _: True), \
+                mock.patch("joshua.window._on_screen", lambda _: True), \
+                mock.patch("joshua.window.api.GetWindow", return_value=0), \
+                mock.patch("joshua.capture.grab") as grab:
+            got, problem = session._photograph()
+        self.assertIsNone(got)
+        self.assertIn("moved", problem)
+        grab.assert_not_called()
+
+    def test_a_covering_window_over_the_captured_area_is_caught_even_if_the_game_moves(self):
+        session = Session(game(), mock.Mock(pid=1), launched=True)
+        session.hwnd = 1
+        areas = [(0, 0, 100, 100), (0, 0, 100, 100), (200, 200, 100, 100)]
+        phase = ["before"]
+        seen_rects = []
+
+        def grab(*args, **_):
+            phase[0] = "after"
+            return frame(b"leaked")
+
+        def overlaps(hwnd, rect):
+            seen_rects.append((hwnd, rect))
+            return rect == (0, 0, 100, 100)
+
+        with mock.patch("joshua.window.client_area", lambda _: areas.pop(0)), \
+                mock.patch("joshua.window.is_foreground", lambda _: True), \
+                mock.patch("joshua.window._on_screen", lambda _: True), \
+                mock.patch("joshua.window.owner", return_value=2), \
+                mock.patch("joshua.window._shows_pixels", return_value=True), \
+                mock.patch("joshua.window._overlaps", side_effect=overlaps), \
+                mock.patch("joshua.window.dpi", return_value=96), \
+                mock.patch("joshua.window.api.GetWindow", side_effect=lambda *_: 99 if phase[0] == "after" else 0), \
+                mock.patch("joshua.capture.grab", side_effect=grab):
+            got, problem = session._photograph()
+        self.assertIsNone(got)
+        self.assertIsNone(session.frame)
+        self.assertIn(window.COVERED, problem)
+        self.assertEqual(seen_rects, [(99, (0, 0, 100, 100))])
+
+    def test_a_game_that_moves_during_capture_is_rejected_even_without_a_covering_window(self):
+        session = Session(game(), mock.Mock(pid=1), launched=True)
+        session.hwnd = 1
+        areas = [(0, 0, 100, 100), (0, 0, 100, 100), (200, 200, 100, 100)]
+        with mock.patch("joshua.window.client_area", lambda _: areas.pop(0)), \
+                mock.patch("joshua.window.is_foreground", lambda _: True), \
+                mock.patch("joshua.window._on_screen", lambda _: True), \
+                mock.patch("joshua.window.dpi", return_value=96), \
+                mock.patch("joshua.window.api.GetWindow", return_value=0), \
+                mock.patch("joshua.capture.grab", return_value=frame(b"desktop")):
+            got, problem = session._photograph()
+        self.assertIsNone(got)
+        self.assertIsNone(session.frame)
+        self.assertIn("moved or changed size", problem)
 
     def test_screenshot_points_map_to_screen_pixels(self):
         session = Session.__new__(Session)
@@ -836,6 +895,30 @@ class SteamRequestTests(unittest.TestCase):
 
 
 class PrivacyTests(unittest.TestCase):
+    def test_visible_click_through_layered_overlay_is_not_ignored(self):
+        with mock.patch.object(window.api, "IsWindowVisible", return_value=True), \
+             mock.patch.object(window.api, "IsIconic", return_value=False), \
+             mock.patch.object(window, "_attribute", return_value=False), \
+             mock.patch.object(window.api, "GetWindowLongW", return_value=(
+                 window.api.WS_EX_LAYERED | window.api.WS_EX_TRANSPARENT)), \
+             mock.patch.object(window.api, "GetLayeredWindowAttributes", return_value=False):
+            self.assertTrue(window._shows_pixels(123))
+
+    def test_visible_click_through_overlay_blocks_screenshot(self):
+        overlay = 123
+        with mock.patch.object(window, "client_area", return_value=(0, 0, 100, 100)), \
+             mock.patch.object(window, "_on_screen", return_value=True), \
+             mock.patch.object(window, "owner", return_value=2), \
+             mock.patch.object(window, "_overlaps", return_value=True), \
+             mock.patch.object(window.api, "GetWindow", return_value=overlay), \
+             mock.patch.object(window.api, "IsWindowVisible", return_value=True), \
+             mock.patch.object(window.api, "IsIconic", return_value=False), \
+             mock.patch.object(window, "_attribute", return_value=False), \
+             mock.patch.object(window.api, "GetWindowLongW", return_value=(
+                 window.api.WS_EX_LAYERED | window.api.WS_EX_TRANSPARENT)), \
+             mock.patch.object(window.api, "GetLayeredWindowAttributes", return_value=False):
+            self.assertEqual(window.window_above(1, 1), window.COVERED)
+
     def test_a_covering_window_is_not_named(self):
         other, mine = 7, 1
         with mock.patch.multiple(window, client_area=lambda _: (0, 0, 100, 100),
@@ -843,6 +926,10 @@ class PrivacyTests(unittest.TestCase):
              mock.patch.object(window.api, "WindowFromPoint", lambda _: 5), \
              mock.patch.object(window.api, "GetAncestor", lambda hwnd, _: hwnd):
             self.assertEqual(window.window_at_points(2, mine), window.COVERED)
+
+    def test_zero_sized_window_has_no_visible_area_in_hit_tests(self):
+        with mock.patch.object(window, "client_area", return_value=(10, 20, 0, 100)):
+            self.assertEqual(window.window_at_points(2, 1), "the game window has no visible area")
 
 
 class ConfigTests(unittest.TestCase):

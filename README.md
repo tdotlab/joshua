@@ -103,13 +103,15 @@ There is one screen and one keyboard, so one game is played by one client.
   answers.
 - This holds across processes: a second Claude Code or Codex session cannot
   start a game until the first calls `end_session` or exits, or its game closes.
-- Over the network, a player who disconnects can be replaced at once, and one
-  who has made no call for 5 minutes can be replaced then. The newcomer calls
-  `start_game`; naming the same game carries on without restarting it.
+- Over HTTP, an explicit MCP session `DELETE` makes the held game available for
+  immediate takeover. Closing an HTTP connection does not end its MCP session;
+  after an ungraceful disconnect, another client can take over after 5 minutes
+  without a tool call. The newcomer calls `start_game`; naming the same game
+  carries on without restarting it.
 - After 30 minutes without a call, the network server lets go of the game by
   itself. A frozen game is thawed; a paused one stays paused.
-- Joshua tells clients apart by connection. A single Hermes gateway shares one
-  connection between its chats, so two of its chats look like one player.
+- Over HTTP, Joshua tells clients apart by MCP session ID, not socket. A single
+  Hermes gateway sharing one session between chats makes them look like one player.
 
 ## Adding a game
 
@@ -369,7 +371,7 @@ python -m http.server 8000 --bind 127.0.0.1
 | `url` | required | Where the game is, `http` or `https`. |
 | `origins` | the origin of `url` | The only origins the page may load anything from. A game that loads a library from a CDN needs that origin listed. Everything else is refused and reported. |
 | `viewport` | `[1280, 720]` | Page size in CSS pixels, which is also the screenshot size. Smaller draws faster. |
-| `frame_ms` | `16` | Game time between frames, 16 to 100. Larger draws fewer frames per game second, which is faster, but a timer due more often fires only once per frame. |
+| `frame_ms` | `16` | Maximum game-time jump when larger than 16, up to 100. Larger jumps usually draw fewer frames, but a timer due more often fires only once per jump. Segment boundaries can require shorter jumps. |
 | `keep_profile` | `false` | Keep the browser profile, and so saves in local storage, between sessions. Kept in `%LOCALAPPDATA%\Joshua\profiles` (on Linux, `~/.config/joshua/profiles`). |
 | `memory_mb` | `2048` | The browser is stopped if its processes use more, 256 to 65536. |
 | `notes` | `""` | Controls and goals, shown to the agent. |
@@ -421,7 +423,7 @@ directory. Game-specific facts stay in each game's notes.
 - Input is sent only while the game is in front. Switching away stops the step and
   releases everything held.
 - Hold Ctrl+Alt+F12 during a step to stop its input. It does not end the session;
-  close the MCP client or tell the agent to stop. While you hold it, the pause key
+  call `end_session` to let go of the game. While you hold it, the pause key
   is not sent either, so a paused game is left running.
 - The server waits for you to be idle for two seconds before taking focus. The
   game stays held while it waits.

@@ -89,10 +89,10 @@ game takes no `hold`: it is always held by its clock. Window-only settings
    Playwright's (`w` to `KeyW`, `up` to `ArrowUp`, `ctrl` to `Control`).
 2. For each segment: release the keys and buttons it no longer holds, press the
    new ones, move to `mouse_to` (screenshot pixels are CSS pixels here), then
-   advance the clock by the segment's `ms` in slices of at most 50 ms. A
-   `mouse_move` is spread over those slices.
-3. Advance by `settle_ms`.
-4. In a `finally`: release every key and mouse button.
+   advance the clock by the segment's `ms` in slices. A `mouse_move` is spread
+   over those slices.
+3. In a `finally`: release every key and mouse button.
+4. Advance by `settle_ms` with input released.
 5. Take the screenshot. Its size comes from the PNG header, so nothing is
    decoded.
 6. Gather what the page reported since the last turn: console errors and
@@ -109,7 +109,10 @@ the wall time, which only reflects how fast the machine renders.
 
 With `frame_ms` 16, the clock is advanced with `run_for`, which fires every
 16 ms frame. A larger `frame_ms` advances with `fast_forward` in jumps of that
-size instead, so each jump renders one frame. In the measurement, jumps of 33
+size instead. A segment boundary can require a shorter jump, so its whole
+interval runs before its input is released or changed. Very short segments can
+still fall between animation frames, so games polling only on a frame may miss
+such a press; use longer segments if needed. In the measurement, jumps of 33
 and 17 ms (40 frames per game second) cut wall time by 30 to 45 percent; jumps
 of 33 ms alone should come close to half. The catch: a timer due more often
 than `frame_ms` fires only once per jump, so a game that runs its logic on a
@@ -157,8 +160,10 @@ The properties in `AGENTS.md` carry over, some by construction.
   and kills it past `memory_mb`; every step also has a wall-time limit
   (120 s). Either ends the session with a plain reason. Both runaways above
   would have been stopped.
-- Nothing left behind: Chromium is closed on `end_session`, when the client
-  hangs up and when the server exits. Nothing is suspended, so there are no
+- Nothing left behind: Chromium is closed on `end_session`, when a stdio client
+  hangs up, when an HTTP game is abandoned or replaced, and when the server exits.
+  Closing an HTTP connection or explicitly deleting its MCP session does not close
+  the game immediately; the latter allows takeover. Nothing is suspended, so there are no
   stopped processes to orphan (Holdfast left 12 behind). Killed outright, the
   server takes Chromium with it on Windows (checked; see below).
 - Chromium's sandbox stays on. Running as root, as in most containers, needs

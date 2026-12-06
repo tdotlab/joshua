@@ -319,10 +319,10 @@ class Session:
                 return still_running(moved), (later if keep else None)
             shown = later
 
-    def _obstruction(self):
+    def _obstruction(self, area=None):
         if not window.is_foreground(self.process.pid):
             return "the game is not in front"
-        cover = window.window_above(self.hwnd, self.process.pid)
+        cover = window.window_above(self.hwnd, self.process.pid, area=area)
         return f"the game is not fully visible: {cover}" if cover else None
 
     def _covered(self):
@@ -340,16 +340,16 @@ class Session:
 
     def _photograph(self, keep=True):
         """Capture the game's area, only if nothing else can be in the picture."""
-        problem = self._obstruction()
+        area = window.client_area(self.hwnd)
+        if not area or area[2] <= 0 or area[3] <= 0:
+            return None, "the game window has no visible area"
+        problem = self._obstruction(area)
         if problem:
             return None, problem
-        area = window.client_area(self.hwnd)
-        if not area:  # the window closed since the check
-            return None, "the game window has no visible area"
         frame = capture.grab(*area, max_width=self.game.max_width,
                              dpi=window.dpi(self.hwnd))
-        # Something may have popped up while the picture was being taken.
-        problem = self._obstruction()
+        # Something may have popped up or moved while the picture was being taken.
+        problem = self._obstruction(area)
         if problem:
             return None, problem
         if keep:
