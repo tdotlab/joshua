@@ -21,9 +21,15 @@ models—across 2D, 3D, menu-heavy, real-time, turn-based, and browser games.
   [`session.py`](../src/joshua/session.py),
   [`browser.py`](../src/joshua/browser.py),
   [`server.py`](../src/joshua/server.py)):
-  - Added `capture.visual_change()` using `NOTICEABLE_DELTA = 16` (per-channel
-    RGB out of 255) outside `ignore_areas` for window games, and an exact
-    PNG-byte fast path for browser games.
+  - Added `capture.visual_change()`, `capture.decode_png_rgb()`, and
+    `capture.rgb_visual_change()` using `NOTICEABLE_DELTA = 16` (per-channel
+    RGB out of 255) outside `ignore_areas` for window games (with row-equality
+    fast paths), and scaled 160 px CDP thumbnails in `BrowserSession` so
+    browser games also get full perceptual `% changed` telemetry.
+  - Fixed `Session.repause()` on `capture: "before_pause"` games so the next
+    live step does not diff against the pause-menu frame, set browser session
+    takeover `settle_ms` to `0`, and stopped `trial.report()` from offering
+    `check_pause: false` when whole-view motion persists.
   - Calibrated against archived Fallout: New Vegas doorway screenshots:
     wall-pushing / stuck steps changed **`0.4%–2.8%`** noticeably (despite
     ~96–98% raw byte noise from shader/grain jitter), while unobstructed walking
@@ -43,11 +49,6 @@ models—across 2D, 3D, menu-heavy, real-time, turn-based, and browser games.
     landmarks before claiming completion.
 
 ### Optional Future Ideas (Hold Until Needed)
-- **Perceptual visual diff for browser games:** Currently `BrowserSession.step`
-  reports `0.0%` on identical PNG bytes and omits the percentage when PNGs
-  differ (since Chromium encodes filtered/RGBA PNGs). Adding lightweight PNG
-  unfiltering or RGBA decoding would give browser games full `% changed`
-  numbers too if needed.
 - **Optional visual scaffolding (opt-in only):** Subtle center crosshair or
   pixel-ruler ticks if a game without a HUD crosshair struggles with `mouse_to`
   / `mouse_move` aiming.
@@ -80,13 +81,16 @@ models—across 2D, 3D, menu-heavy, real-time, turn-based, and browser games.
 
 ## Pillar 3 — Evaluation & Benchmarks (Next)
 
-1. **Option A — Headless Browser-Game Spatial/UI Benchmark (safe any time,
-   zero desktop takeover):**
-   - Build a deterministic Three.js or Canvas doorway-and-obstacle benchmark
-     page exposing `window.joshuaState()` ground-truth coordinates `(x, z, yaw,
-     room)` and an in-game compass.
-   - Evaluate models end-to-end through `BrowserSession` + the updated skill
-     and change telemetry with automatic pass/fail scoring.
+1. **Option A — Headless Browser-Game Spatial/UI Benchmark (Built; Ready to Run
+   With Zero Desktop Takeover):**
+   - Built deterministic offline HTML5 Canvas 3D benchmark
+     ([`benchmarks/doorway.html`](../benchmarks/doorway.html),
+     [`benchmarks/serve_benchmark.py`](../benchmarks/serve_benchmark.py),
+     [`benchmarks/README.md`](../benchmarks/README.md)) covering `doorway`,
+     `obstacle`, and `menu` scenarios with `0 / 1 / 2` geometry grading and
+     auto-telemetry at `/grade`.
+   - Next: let an MCP agent (e.g. Muse over Tailscale) play `bench-doorway`,
+     `bench-obstacle`, and `bench-menu` end-to-end through `BrowserSession`.
 2. **Option B — Live Window & Alternating-Arm Real-Game Runs (requires desktop
    control approval):**
    - Run `JOSHUA_LIVE=1` (`tests/pausebox.py`) to verify the `cb0940a`

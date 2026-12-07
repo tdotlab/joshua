@@ -100,26 +100,98 @@ def _unfiltered_rows(png, width, height):
     return raw
 
 
-def visual_change(before, after, ignore=(), threshold=NOTICEABLE_DELTA):
-    """Share (0 to 100) of sampled pixels outside ignore boxes that changed by >= threshold, or None."""
-    if before.png == after.png:
-        return 0.0
-    width, height = after.width, after.height
-    if (before.width, before.height) != (width, height):
-        return 100.0
-    old = _unfiltered_rows(before.png, width, height)
-    new = _unfiltered_rows(after.png, width, height)
-    if old is None or new is None:
+def _paeth(a, b, c):
+    p = a + b - c
+    pa, pb, pc = abs(p - a), abs(p - b), abs(p - c)
+    return a if (pa <= pb and pa <= pc) else (b if pb <= pc else c)
+
+
+def decode_png_rgb(png):
+    """Decode an 8-bit non-interlaced RGB/RGBA PNG into (width, height, rgb_bytes), or None."""
+    if len(png) < 33 or png[:8] != b"\x89PNG\r\n\x1a\n":
         return None
-    stride = 1 + width * 3
+    pos, width, height, channels, idat = 8, None, None, None, []
+    while pos + 12 <= len(png):
+        length = struct.unpack_from(">I", png, pos)[0]
+        kind = png[pos + 4:pos + 8]
+        end = pos + 8 + length
+        if end + 4 > len(png):
+            return None
+        chunk = png[pos + 8:end]
+        pos = end + 4
+        if kind == b"IHDR":
+            if length != 13:
+                return None
+            w, h, depth, color_type, comp, filt, interlace = struct.unpack(">IIBBBBB", chunk)
+            if w <= 0 or h <= 0 or depth != 8 or color_type not in (2, 6) or (comp, filt, interlace) != (0, 0, 0):
+                return None
+            width, height, channels = w, h, 3 if color_type == 2 else 4
+        elif kind == b"IDAT":
+            idat.append(chunk)
+        elif kind == b"IEND":
+            break
+    if not width or not idat:
+        return None
+    try:
+        raw = zlib.decompress(b"".join(idat))
+    except zlib.error:
+        return None
+    stride = width * channels
+    if len(raw) != (1 + stride) * height:
+        return None
+    rgba = bytearray(height * stride)
+    prev = bytes(stride)
+    cursor = 0
+    for y in range(height):
+        ftype = raw[cursor]
+        cursor += 1
+        row = bytearray(raw[cursor:cursor + stride])
+        cursor += stride
+        if ftype == 0:
+            pass
+        elif ftype == 1:
+            for i in range(channels, stride):
+                row[i] = (row[i] + row[i - channels]) & 255
+        elif ftype == 2:
+            for i in range(stride):
+                row[i] = (row[i] + prev[i]) & 255
+        elif ftype == 3:
+            for i in range(channels):
+                row[i] = (row[i] + (prev[i] >> 1)) & 255
+            for i in range(channels, stride):
+                row[i] = (row[i] + ((row[i - channels] + prev[i]) >> 1)) & 255
+        elif ftype == 4:
+            for i in range(channels):
+                row[i] = (row[i] + prev[i]) & 255
+            for i in range(channels, stride):
+                row[i] = (row[i] + _paeth(row[i - channels], prev[i], prev[i - channels])) & 255
+        else:
+            return None
+        rgba[y * stride:(y + 1) * stride] = row
+        prev = row
+    if channels == 3:
+        return width, height, bytes(rgba)
+    rgb = bytearray(width * height * 3)
+    rgb[0::3], rgb[1::3], rgb[2::3] = rgba[0::4], rgba[1::4], rgba[2::4]
+    return width, height, bytes(rgb)
+
+
+def _norm_boxes(ignore, width, height):
     boxes = [(max(0, l), max(0, t), min(width, r), min(height, b)) for l, t, r, b in ignore]
-    boxes = [box for box in boxes if box[0] < box[2] and box[1] < box[3]]
+    return [box for box in boxes if box[0] < box[2] and box[1] < box[3]]
+
+
+def _scan_rgb_change(old, new, width, height, row_stride, row_offset, boxes, threshold):
     step = 1 if width * height <= 16384 else 4
     xs = range(0, width, step)
+    row_count = len(xs)
     total = moved = 0
     for y in range(0, height, step):
         row_boxes = [(l, r) for l, t, r, b in boxes if t <= y < b]
-        base = y * stride + 1
+        base = y * row_stride + row_offset
+        if not row_boxes and old[base:base + width * 3] == new[base:base + width * 3]:
+            total += row_count
+            continue
         if not row_boxes:
             for x in xs:
                 i = base + x * 3
@@ -139,6 +211,34 @@ def visual_change(before, after, ignore=(), threshold=NOTICEABLE_DELTA):
                         or abs(old[i + 2] - new[i + 2]) >= threshold):
                     moved += 1
     return 0.0 if not total else 100.0 * moved / total
+
+
+def rgb_visual_change(old_rgb, new_rgb, width, height, ignore=(), threshold=NOTICEABLE_DELTA):
+    """Share (0 to 100) of sampled RGB pixels outside ignore boxes that changed by >= threshold."""
+    if old_rgb == new_rgb:
+        return 0.0
+    boxes = _norm_boxes(ignore, width, height)
+    return _scan_rgb_change(old_rgb, new_rgb, width, height, width * 3, 0, boxes, threshold)
+
+
+def visual_change(before, after, ignore=(), threshold=NOTICEABLE_DELTA):
+    """Share (0 to 100) of sampled pixels outside ignore boxes that changed by >= threshold, or None."""
+    if before.png == after.png:
+        return 0.0
+    width, height = after.width, after.height
+    if (before.width, before.height) != (width, height):
+        return 100.0
+    boxes = _norm_boxes(ignore, width, height)
+    old = _unfiltered_rows(before.png, width, height)
+    new = _unfiltered_rows(after.png, width, height)
+    if old is not None and new is not None:
+        return _scan_rgb_change(old, new, width, height, 1 + width * 3, 1, boxes, threshold)
+    if width * height <= 32768:
+        dec_old = decode_png_rgb(before.png)
+        dec_new = decode_png_rgb(after.png)
+        if dec_old and dec_new and dec_old[:2] == (width, height) and dec_new[:2] == (width, height):
+            return rgb_visual_change(dec_old[2], dec_new[2], width, height, boxes, threshold)
+    return None
 
 
 def difference(before, after, ignore=()):

@@ -102,10 +102,18 @@ has Playwright (the system Python does not).
     dead session cleanup in `tidy`, and `WS_EX_TRANSPARENT` overlay checks;
     checked live desktop windows with no false triggers).
   - Added turn-to-turn perceptual change telemetry (`Result.changed`,
-    `capture.visual_change` at 16/255 per channel outside `ignore_areas` for
-    window games, exact-match fast path for browser games). Calibrated on
-    archived New Vegas screenshots: wall-pushing steps changed `0.4%–2.8%`
-    while unobstructed walking and turning changed `28%–54%`.
+    `capture.visual_change` / `decode_png_rgb` / `rgb_visual_change` at 16/255
+    per channel outside `ignore_areas` for window games, and scaled 160 px CDP
+    thumbnails for browser games). Calibrated on archived New Vegas screenshots:
+    wall-pushing steps changed `0.4%–2.8%` while unobstructed walking and turning
+    changed `28%–54%`.
+  - Repaired edge cases: skipped diffing against the pause-menu frame after
+    `repause()` on `capture: "before_pause"` games, kept browser game clocks
+    still (`settle_ms=0`) on client takeover, and suppressed `check_pause: false`
+    suggestions in `trial.py` when whole-view movement persists.
+  - Built the deterministic headless browser spatial/UI benchmark
+    (`benchmarks/doorway.html`, `benchmarks/serve_benchmark.py`) with `doorway`,
+    `obstacle`, and `menu` scenarios and `/grade` telemetry.
   - Expanded `timeline.ALIASES` (`return`, `spacebar`, `control`, `arrow*`,
     `l/r` modifiers, `pgup`, `pgdn`, `del`, `ins`) under the same safety guards,
     and sharpened `Server.INSTRUCTIONS` and `step` descriptions.
@@ -241,10 +249,11 @@ has Playwright (the system Python does not).
 - In a quiet scene a game left running changes very few pixels. The warning now
   says how much of the picture the box around the changes covers and tells the
   agent to judge by that; no agent has met the new wording in a live game.
-- `try_pause` cannot tell a pause from a menu that stops the game. The agent has
-  to see it in the picture and prefer a dedicated pause key.
-- For a key that left the whole view moving (P in Daggerfall, 26% of pixels),
-  the report still prints the conditional `"check_pause": false` settings.
+- `try_pause` cannot tell a pause from a menu that stops the game, and will
+  still conditionally offer `"check_pause": false` if a small-to-moderate strip
+  moved (`<15%` of pixels or `<25%` bounding box) and movement resumed after the
+  second press (whole-view movement no longer offers `check_pause: false`). The
+  agent still has to verify in the picture and prefer a dedicated pause key.
 - An agent told in the notes what the pause menu looks like still misread it and
   did not call `repause` (above). The still-picture check is the backstop, and it
   sees only motion: a game out of step in a scene where nothing moves goes
@@ -267,9 +276,10 @@ has Playwright (the system Python does not).
 
 See [ROADMAP.md](ROADMAP.md) for the full 3-pillar plan and verification track.
 
-Run a headless spatial/UI benchmark on a browser game (using `BrowserSession`
-and `window.joshuaState()` ground truth) to validate the updated skill and
-change telemetry with zero desktop takeover.
+Evaluate an agent (e.g. Muse over Tailscale) on the headless spatial/UI
+browser benchmarks (`benchmarks/doorway.html` via `benchmarks/serve_benchmark.py`,
+reading `/grade`) to validate the updated skill and change telemetry with zero
+desktop takeover.
 
 Run `JOSHUA_LIVE=1` (`pausebox.py`) and alternating-arm live doorway/game runs
 (New Vegas, Daggerfall, or Redguard) once the user approves taking screen and

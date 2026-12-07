@@ -236,6 +236,72 @@ class DifferenceTests(unittest.TestCase):
         self.assertEqual(capture.visual_change(frame(b"a"), frame(b"a")), 0.0)
         self.assertIsNone(capture.visual_change(frame(b"a"), frame(b"b")))
 
+    def test_decode_png_rgb_handles_all_filters_rgba_and_multi_idat(self):
+        def chunk(kind, data):
+            return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+
+        def make_png(width, height, color_type, raw_scanlines, split=False):
+            ihdr = struct.pack(">IIBBBBB", width, height, 8, color_type, 0, 0, 0)
+            comp = zlib.compress(raw_scanlines, 4)
+            idats = chunk(b"IDAT", comp[:len(comp) // 2]) + chunk(b"IDAT", comp[len(comp) // 2:]) if split else chunk(b"IDAT", comp)
+            return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + idats + chunk(b"IEND", b"")
+
+        # 4x5 RGBA image (color_type=6) using all 5 filter types (0..4) across the 5 rows
+        w, h, bpp = 4, 5, 4
+        rgba = bytearray()
+        for y in range(h):
+            for x in range(w):
+                rgba.extend(((x * 37 + y * 53) & 255, (x * 19 + y * 71) & 255, (x * 11 + y * 29) & 255, 255))
+        raw = bytearray()
+        stride = w * bpp
+        for y in range(h):
+            cur = rgba[y * stride:(y + 1) * stride]
+            prev = rgba[(y - 1) * stride:y * stride] if y > 0 else bytes(stride)
+            raw.append(y)  # filter type 0, 1, 2, 3, 4
+            for i in range(stride):
+                a = cur[i - bpp] if i >= bpp else 0
+                b = prev[i]
+                c = prev[i - bpp] if i >= bpp else 0
+                if y == 0:
+                    pred = 0
+                elif y == 1:
+                    pred = a
+                elif y == 2:
+                    pred = b
+                elif y == 3:
+                    pred = (a + b) >> 1
+                else:
+                    pred = capture._paeth(a, b, c)
+                raw.append((cur[i] - pred) & 255)
+        decoded = capture.decode_png_rgb(make_png(w, h, 6, bytes(raw), split=True))
+        expected_rgb = bytearray(w * h * 3)
+        expected_rgb[0::3], expected_rgb[1::3], expected_rgb[2::3] = rgba[0::4], rgba[1::4], rgba[2::4]
+        self.assertEqual(decoded, (w, h, bytes(expected_rgb)))
+
+        # Unfiltered RGB PNG matches encode_png pixels
+        rgb_frame = picture(4, 3, (2, 1))
+        dec_rgb = capture.decode_png_rgb(rgb_frame.png)
+        self.assertEqual(dec_rgb[:2], (4, 3))
+        self.assertEqual(capture.rgb_visual_change(dec_rgb[2], dec_rgb[2], 4, 3), 0.0)
+        base_rgb = capture.decode_png_rgb(picture(4, 3).png)
+        self.assertAlmostEqual(capture.rgb_visual_change(base_rgb[2], dec_rgb[2], 4, 3), 100 / 12)
+        self.assertIsNone(capture.decode_png_rgb(b"not a png"))
+        # Unsupported color_type (grayscale=0) cannot decode -> visual_change returns None
+        self.assertIsNone(capture.visual_change(rgb_frame, capture.Frame(make_png(4, 3, 0, bytes((1 + 4) * 3)), 4, 3, 4, 3, False)))
+        # Supported RGBA PNG on small frame decodes cleanly in visual_change
+        blank_rgba = capture.Frame(make_png(4, 3, 6, bytes((1 + 4 * 4) * 3)), 4, 3, 4, 3, False)
+        self.assertAlmostEqual(capture.visual_change(rgb_frame, blank_rgba), 100 / 12)
+
+    def test_rgb_visual_change_handles_noise_and_ignore_boxes(self):
+        w, h = 8, 6
+        a = bytes(w * h * 3)
+        b = bytearray(a)
+        b[0:3] = b"\x0f\x00\x00"  # below NOTICEABLE_DELTA (16)
+        self.assertEqual(capture.rgb_visual_change(a, bytes(b), w, h), 0.0)
+        b[(3 * w + 5) * 3] = 20
+        self.assertAlmostEqual(capture.rgb_visual_change(a, bytes(b), w, h), 100 / (w * h))
+        self.assertEqual(capture.rgb_visual_change(a, bytes(b), w, h, ignore=((5, 3, 6, 4),)), 0.0)
+
 
 class World:
     """A pretend game under a pretend clock, for trying pause keys.
@@ -325,6 +391,18 @@ class TrialTests(unittest.TestCase):
         self.assertEqual(found.verdict, "changing")
         self.assertEqual(found.leftover.box, (15, 8, 16, 9))
         self.assertIn("x 15-15, y 8-8", self.said(found)[0])
+
+    def test_whole_view_movement_does_not_offer_check_pause_false(self):
+        found = trial.Trial(
+            verdict="changing", pressed=True, resumed=True, came_back=True,
+            before=picture(16, 9), motion=capture.Change(50, 144, (0, 0, 16, 9)),
+            earlier=picture(16, 9), paused=picture(16, 9, (1, 1)),
+            leftover=capture.Change(30, 144, (0, 0, 12, 6)),
+            after=picture(16, 9, (2, 2)),
+        )
+        text, _ = self.said(found, ("p",))
+        self.assertIn("Too much of the view kept moving", text)
+        self.assertNotIn("{", text)
 
     def test_a_small_changing_area_is_offered_as_one_to_ignore(self):
         text, _ = self.said(World(overlay=True).run())
@@ -823,6 +901,28 @@ class SessionStepTests(unittest.TestCase):
         session.frame = ignored.frame
         moved = session.step([], settle_ms=0)
         self.assertAlmostEqual(moved.changed, 100 / 47)
+
+    def test_repause_on_before_pause_skips_next_step_change(self):
+        session = self.make(hold="pause_key", pause_key=("esc",), pause_ms=20, capture="before_pause")
+        world = picture(8, 6)
+        pause_menu = picture(8, 6, (1, 1))
+        next_world = picture(8, 6, (2, 2))
+        self.frames = [world, pause_menu, pause_menu, pause_menu, pause_menu, pause_menu,
+                       world, pause_menu, pause_menu]
+        first = session.step([], settle_ms=0)
+        self.assertEqual(first.frame.png, world.png)
+        session.frame = first.frame
+        pressed, repaused = session.repause()
+        self.assertTrue(pressed)
+        self.assertEqual(repaused.frame.png, pause_menu.png)
+        session.frame = repaused.frame
+        resumed = session.step([], settle_ms=0)
+        self.assertEqual(resumed.frame.png, world.png)
+        self.assertIsNone(resumed.changed, "must not diff live world against pause menu from repause")
+        session.frame = resumed.frame
+        self.frames = [next_world, pause_menu, pause_menu]
+        following = session.step([], settle_ms=0)
+        self.assertAlmostEqual(following.changed, 100 / 48)
 
 
 class ProcessTests(unittest.TestCase):

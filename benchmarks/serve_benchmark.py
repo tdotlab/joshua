@@ -1,0 +1,112 @@
+"""Local loopback HTTP server and auto-grader for Joshua's headless browser benchmarks."""
+
+import argparse
+import functools
+import http.server
+import json
+import sys
+import threading
+from datetime import datetime, timezone
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent
+LAST_RUN = ROOT / ".last_run.json"
+MAX_TELEMETRY_BYTES = 16384
+
+
+class BenchmarkState:
+    def __init__(self):
+        self._lock = threading.Lock()
+        self.latest = None
+        self._last_summary = None
+
+    def update(self, payload):
+        recorded = dict(payload)
+        recorded["recorded_at"] = datetime.now(timezone.utc).isoformat()
+        with self._lock:
+            self.latest = recorded
+            LAST_RUN.write_text(json.dumps(recorded, indent=2) + "\n", encoding="utf-8")
+            summary = (recorded.get("scenario"), recorded.get("room"), recorded.get("grade"),
+                       recorded.get("cleared_doorway"), recorded.get("facing_back"),
+                       recorded.get("wall_bumps"))
+            if summary != self._last_summary:
+                self._last_summary = summary
+                print(f"[benchmark] scenario={summary[0]} room={summary[1]} grade={summary[2]}"
+                      f" cleared={summary[3]} facing_back={summary[4]} wall_bumps={summary[5]}",
+                      flush=True)
+
+    def snapshot(self):
+        with self._lock:
+            if self.latest is not None:
+                return dict(self.latest)
+        if LAST_RUN.is_file():
+            try:
+                return json.loads(LAST_RUN.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError):
+                pass
+        return {"status": "no_data"}
+
+
+class BenchmarkHandler(http.server.SimpleHTTPRequestHandler):
+    def do_GET(self):
+        if self.path.split("?", 1)[0] == "/grade":
+            return self._send_json(200, self.server.state.snapshot())
+        return super().do_GET()
+
+    def do_POST(self):
+        if self.path.split("?", 1)[0] != "/telemetry":
+            return self._send_json(404, {"error": "not found"})
+        length_header = self.headers.get("Content-Length", "0")
+        if not length_header.isdigit():
+            return self._send_json(400, {"error": "bad Content-Length"})
+        length = int(length_header)
+        if length <= 0 or length > MAX_TELEMETRY_BYTES:
+            return self._send_json(413, {"error": "telemetry payload out of range"})
+        raw = self.rfile.read(length)
+        try:
+            payload = json.loads(raw)
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            return self._send_json(400, {"error": "invalid json"})
+        if not isinstance(payload, dict):
+            return self._send_json(400, {"error": "expected object"})
+        self.server.state.update(payload)
+        return self._send_json(200, {"ok": True})
+
+    def _send_json(self, status, payload):
+        body = json.dumps(payload).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, format, *args):
+        pass
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="Serve Joshua headless browser spatial benchmarks on 127.0.0.1.")
+    parser.add_argument("--port", type=int, default=8738, help="Port on 127.0.0.1 (default: 8738)")
+    options = parser.parse_args(argv)
+
+    handler = functools.partial(BenchmarkHandler, directory=str(ROOT))
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", options.port), handler)
+    server.state = BenchmarkState()
+    port = server.server_address[1]
+    base = f"http://127.0.0.1:{port}"
+    print(f"Joshua benchmark listening at {base}\n"
+          f"  doorway : {base}/doorway.html?scenario=doorway&report=1\n"
+          f"  obstacle: {base}/doorway.html?scenario=obstacle&report=1\n"
+          f"  menu    : {base}/doorway.html?scenario=menu&report=1\n"
+          f"  grade   : {base}/grade\n"
+          "Ctrl+C stops the server.", flush=True)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()
+
+
+if __name__ == "__main__":
+    main()

@@ -135,11 +135,13 @@ exclusively, since Windows would otherwise let a second program share it.
     only if they differ and the game has `ignore_areas` are the pixels compared
     with those areas left out. With `before_pause` the picture shown was taken
     before pausing, so the check takes its own.
-11. For any `step` that follows a previous screenshot, Joshua also compares the
-    new screenshot against the prior turn's screenshot (`capture.visual_change`
-    at a per-channel threshold of 16/255 outside `ignore_areas` for window
-    games, so faint shader or grain noise does not pass for movement; exact PNG
-    byte match for browser games) and reports the noticeable change percentage.
+11. For any `step` that follows a previous screenshot (unless invalidated by
+    `repause` on a `before_pause` game), Joshua also compares the new
+    screenshot against the prior turn's screenshot (`capture.visual_change` at a
+    per-channel threshold of 16/255 outside `ignore_areas` for window games, or
+    against a scaled 160 px CDP thumbnail via `capture.decode_png_rgb` and
+    `capture.rgb_visual_change` for browser games) and reports the noticeable
+    change percentage.
 
 Screen copying is simple and works for windowed and borderless games. It cannot
 see exclusive fullscreen, which is why covered or hidden games yield no picture

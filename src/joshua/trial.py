@@ -25,6 +25,8 @@ SETTLE_SLACK_MS = 50
 # area to leave out of the pause check, with this margin around it.
 IGNORE_SHARE = 0.02
 IGNORE_MARGIN = 8
+WHOLE_VIEW_PIXELS = 0.15
+WHOLE_VIEW_AREA = 0.25
 
 
 class _Interrupted(Exception):
@@ -246,8 +248,15 @@ def report(name, trial, pause_key, resume_key, pause_ms):
                   " paused, which stays on; if the picture shows the overlay reaching further, widen the area"
                   " to cover it, and no more:", settings(pause_key, resume_key, pause_ms, ignore=mask))
         elif trial.came_back:
-            offer("Only if the game held still and just a counter, overlay or animated pause screen moved, these"
-                  " settings fit:", settings(pause_key, resume_key, pause_ms, check_pause=False))
+            l, t, r, b = trial.leftover.box
+            pixel_share = trial.leftover.pixels / trial.leftover.total
+            box_share = (r - l) * (b - t) / trial.leftover.total
+            if pixel_share >= WHOLE_VIEW_PIXELS and box_share >= WHOLE_VIEW_AREA:
+                parts.append("Too much of the view kept moving to offer pause settings; this key probably did not"
+                             " pause the game. Try another key.")
+            else:
+                offer("Only if the game held still and just a counter, overlay or animated pause screen moved, these"
+                      " settings fit:", settings(pause_key, resume_key, pause_ms, check_pause=False))
     elif not trial.came_back:
         show("After pressing again", trial.after)
         parts.append(f"These settings are not confirmed. Either the game needs another key to resume (try"

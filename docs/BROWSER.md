@@ -94,7 +94,9 @@ game takes no `hold`: it is always held by its clock. Window-only settings
 3. In a `finally`: release every key and mouse button.
 4. Advance by `settle_ms` with input released.
 5. Take the screenshot. Its size comes from the PNG header, so nothing is
-   decoded.
+   decoded. Alongside it, capture a scaled 160 px PNG thumbnail via CDP for
+   per-channel `16/255` turn-to-turn `changed` telemetry (`capture.decode_png_rgb`
+   + `capture.rgb_visual_change`).
 6. Gather what the page reported since the last turn: console errors and
    uncaught exceptions (capped), and, if the page defines
    `window.joshuaState()`, its return value as JSON (capped at a few KB). A game

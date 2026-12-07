@@ -381,6 +381,23 @@ class ServerTests(unittest.TestCase):
         with mock.patch.object(session, "_run", return_value=(different, None)):
             self.assertIsNone(session.step([], settle_ms=0).changed)
 
+    def test_browser_step_uses_thumbnails_for_perceptual_change(self):
+        game = config.BrowserGame(name="web", url="http://127.0.0.1:8000/", origins=("http://127.0.0.1:8000",))
+        session = RealBrowserSession(game)
+        session._player = mock.Mock(played=100, ran=100)
+        session.frame = capture.Frame(b"png-1", 4, 3, 4, 3, False)
+        session._thumb = (4, 3, bytes(4 * 3 * 3))
+        new_rgb = bytearray(4 * 3 * 3)
+        new_rgb[0] = 40
+
+        def next_step():
+            session._thumb = (4, 3, bytes(new_rgb))
+            return capture.Frame(b"png-2", 4, 3, 4, 3, False), None
+
+        with mock.patch.object(session, "_run", side_effect=lambda *args, **kwargs: next_step()):
+            changed = session.step([], settle_ms=0).changed
+        self.assertAlmostEqual(changed, 100 / 12)
+
 
 if __name__ == "__main__":
     unittest.main()

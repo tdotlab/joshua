@@ -6,6 +6,7 @@ takes neither the screen nor the keyboard.
 
 import functools
 import http.server
+import json
 import os
 import threading
 import time
@@ -86,7 +87,9 @@ class BrowserLiveTests(unittest.TestCase):
         self.assertEqual(still.changed, 0.0)
         before = self.page(session)
         result = self.step(session, {"ms": 1000, "keys": ["d"]})
-        self.assertIsNone(result.changed)
+        self.assertIsNotNone(result.changed)
+        self.assertGreater(result.changed, 0.0)
+        self.assertLess(result.changed, 100.0)
         after = self.page(session)
         self.assertEqual((result.played_ms, result.ran_ms), (1000, 1000))
         self.assertAlmostEqual(after["x"], 100, delta=2)  # 100 px a second of game time
@@ -164,6 +167,62 @@ class BrowserLiveTests(unittest.TestCase):
         listing = proctree.table()
         self.assertEqual([pid for pid in seen + session._roots if pid in listing
                           and proctree.started(pid, listing) == session._seen.get(pid)], [])
+
+
+@unittest.skipIf(MISSING, MISSING)
+class BenchmarkBrowserTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.httpd = http.server.ThreadingHTTPServer(
+            ("127.0.0.1", 0),
+            functools.partial(Quiet, directory=str(support.PROJECT / "benchmarks")),
+        )
+        threading.Thread(target=cls.httpd.serve_forever, daemon=True).start()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.httpd.shutdown()
+        cls.httpd.server_close()
+
+    def start_bench(self, query):
+        origin = f"http://127.0.0.1:{self.httpd.server_address[1]}"
+        game = config.BrowserGame(name="bench", url=f"{origin}/doorway.html{query}", origins=(origin,))
+        session, result = browser.BrowserSession.start(game)
+        self.addCleanup(session.close)
+        return session, result
+
+    def state(self, session):
+        return session._run(lambda: session._page.evaluate("window.__benchmarkState()"), 30, "testing")
+
+    def step(self, session, *raw, settle_ms=0):
+        return session.step(timeline.parse(list(raw)), settle_ms)
+
+    def test_doorway_benchmark_blind_hides_joshua_state_and_scores_navigation(self):
+        blind, blind_start = self.start_bench("?scenario=doorway")
+        self.assertIsNone(blind_start.reported)
+
+        session, start = self.start_bench("?scenario=doorway&state=1")
+        initial = json.loads(start.reported.removeprefix("joshuaState(): "))
+        self.assertEqual((initial["room"], initial["grade"]), ("lobby", 0))
+
+        # Capture look, turn 156 deg right from SW (225) to doorway bearing (~21 deg), walk into bay
+        turned = self.step(session, {"ms": 100, "buttons": ["left"], "mouse_to": [640, 360]},
+                           {"ms": 400, "mouse_move": [1737, 0]})
+        self.assertGreater(turned.changed, 10.0)
+        walked = self.step(session, {"ms": 2300, "keys": ["w"]})
+        self.assertGreater(walked.changed, 10.0)
+        # Turn straight north (yaw ~ 0), walk into north wall, verify <5% change when blocked
+        self.step(session, {"ms": 200, "mouse_move": [-237, 0]}, {"ms": 1500, "keys": ["w"]})
+        blocked = self.step(session, {"ms": 400, "keys": ["w"]})
+        self.assertLess(blocked.changed, 5.0)
+        self.assertGreater(self.state(session)["wall_bumps"], 0)
+        # Back south toward center of Amber Bay and turn to face the doorway (~201 deg)
+        self.step(session, {"ms": 1200, "keys": ["s"]}, {"ms": 400, "mouse_move": [2200, 0]})
+        final = self.state(session)
+        self.assertEqual(final["room"], "target")
+        self.assertTrue(final["cleared_doorway"])
+        self.assertTrue(final["facing_back"])
+        self.assertEqual(final["grade"], 2)
 
 
 if __name__ == "__main__":

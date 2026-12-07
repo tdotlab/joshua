@@ -7,6 +7,7 @@ several threads, so one worker thread owns the browser and every call goes throu
 See docs/BROWSER.md.
 """
 
+import base64
 import math
 import os
 import queue
@@ -17,7 +18,7 @@ import threading
 import time
 
 from . import JoshuaError
-from . import config, proctree
+from . import capture, config, proctree
 from .capture import Frame
 from .result import Result
 
@@ -33,6 +34,7 @@ CLOSE_SECONDS = 15
 MAX_MESSAGES = 10
 MAX_MESSAGE = 300
 MAX_STATE = 4000
+DIFF_MAX_WIDTH = 160
 
 # Chromium's flags. GPU drawing where there is a GPU, software WebGL where there is none, no
 # sound, and no address leaks around the request filter (DNS prefetching, WebRTC over UDP). The WebRTC
@@ -319,6 +321,7 @@ class BrowserSession:
     def __init__(self, game):
         self.game = game
         self.frame = None
+        self._thumb = None
         self.peak_mb = 0
         self._dead = None       # why the browser stopped, once it has
         self._closed = False
@@ -367,6 +370,7 @@ class BrowserSession:
                               " again")
         self._player.check(segments)
         previous = self.frame
+        prev_thumb = self._thumb
         game_seconds = (sum(segment.ms for segment in segments) + settle_ms) / 1000
         seconds = max(STEP_SECONDS, STEP_SECONDS_PER_GAME_SECOND * game_seconds)
         try:
@@ -376,7 +380,18 @@ class BrowserSession:
                 raise
             why = str(error)
             return Result(None, self._player.played, self._player.ran, why, why, "exited")
-        changed = (0.0 if previous.png == frame.png else None) if previous and frame else None
+        if not previous or not frame:
+            changed = None
+        elif previous.png == frame.png:
+            changed = 0.0
+        elif prev_thumb and self._thumb:
+            if prev_thumb[:2] == self._thumb[:2]:
+                changed = capture.rgb_visual_change(prev_thumb[2], self._thumb[2],
+                                                    self._thumb[0], self._thumb[1])
+            else:
+                changed = 100.0
+        else:
+            changed = None
         return Result(frame, self._player.played, self._player.ran, state="clock", reported=reported, changed=changed)
 
     def repause(self):
@@ -512,7 +527,21 @@ class BrowserSession:
         png = self._page.screenshot(type="png", timeout=30000)
         width, height = png_size(png)
         self.frame = Frame(png, width, height, width, height, False)
+        self._thumb = self._capture_thumb(width, height)
         return self.frame
+
+    def _capture_thumb(self, width, height):
+        if self._cdp is None or width <= 0 or height <= 0:
+            return None
+        scale = min(1.0, DIFF_MAX_WIDTH / width)
+        try:
+            reply = self._cdp.send("Page.captureScreenshot", {
+                "format": "png",
+                "clip": {"x": 0, "y": 0, "width": width, "height": height, "scale": scale},
+            })
+            return capture.decode_png_rgb(base64.b64decode(reply["data"]))
+        except Exception:
+            return None
 
     def _send_look(self, dx, dy):
         return bool(self._page.evaluate("([dx, dy]) => window.__joshuaLook ? window.__joshuaLook(dx, dy) : false",

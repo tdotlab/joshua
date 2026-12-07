@@ -305,7 +305,8 @@ class Server:
             raise JoshuaError(f"{game!r} is not listed. Allowed: {', '.join(games) or 'none'}")
         if alive and game == self.session.game.name:
             # Taking over keeps the session, and with it whether the game is paused.
-            return self._started(self.session.game, self.session.step([], settle_ms=500))
+            settle = 0 if self.session.game.kind == "browser" else 500
+            return self._started(self.session.game, self.session.step([], settle_ms=settle))
         if self.session:
             self._let_go()
         if not self._take_claim(games[game]):

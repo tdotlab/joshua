@@ -1,0 +1,483 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Joshua Spatial & UI Benchmark</title>
+<style>
+  html, body {
+    margin: 0;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    background: #101620;
+    font-family: "Segoe UI", system-ui, sans-serif;
+    user-select: none;
+  }
+  canvas {
+    display: block;
+    width: 100vw;
+    height: 100vh;
+  }
+  #modal {
+    position: fixed;
+    inset: 0;
+    display: none;
+    align-items: center;
+    justify-content: center;
+    background: rgba(10, 14, 22, 0.82);
+    z-index: 10;
+  }
+  #modal.open {
+    display: flex;
+  }
+  .panel {
+    width: 440px;
+    padding: 28px 32px;
+    background: #1a2332;
+    border: 2px solid #5982b8;
+    border-radius: 10px;
+    color: #eef3fa;
+    box-shadow: 0 18px 48px rgba(0, 0, 0, 0.55);
+  }
+  .panel h1 {
+    margin: 0 0 10px;
+    font-size: 22px;
+    color: #ffd166;
+  }
+  .panel p {
+    margin: 0 0 20px;
+    font-size: 15px;
+    line-height: 1.5;
+    color: #cbd7e6;
+  }
+  #start-btn {
+    padding: 10px 22px;
+    font-size: 16px;
+    font-weight: 600;
+    color: #101620;
+    background: #ffd166;
+    border: 2px solid #fff3c4;
+    border-radius: 6px;
+    cursor: pointer;
+  }
+  #start-btn:focus {
+    outline: 3px solid #7ce8ff;
+    outline-offset: 2px;
+  }
+</style>
+</head>
+<body>
+<canvas id="view" width="640" height="360"></canvas>
+<div id="modal">
+  <div class="panel">
+    <h1>Joshua Spatial Benchmark</h1>
+    <p>Walk from the <strong>Blue Lobby</strong> through the north doorway into the <strong>Amber Storage Bay</strong>, then turn around and face back toward the doorway.</p>
+    <p><strong>Controls:</strong> Click to lock look, <code>WASD</code> moves, <code>mouse_move</code> turns.</p>
+    <button id="start-btn" type="button">Start</button>
+  </div>
+</div>
+<script>
+(() => {
+  const params = new URLSearchParams(location.search);
+  const scenarioParam = params.get("scenario");
+  const SCENARIO = (scenarioParam === "obstacle" || scenarioParam === "menu") ? scenarioParam : "doorway";
+  const REPORT = params.get("report") === "1";
+  const EXPOSE_STATE = params.get("state") === "1";
+
+  const RADIUS = 0.35;
+  const SPEED = 2.5;         // units per second of game time
+  const YAW_PER_PX = 0.09;   // degrees per movementX pixel ([100,0]=9 deg, [1000,0]=90 deg)
+  const FOV_DEG = 75;
+  const TAN_HALF_FOV = Math.tan((FOV_DEG * Math.PI / 180) / 2);
+
+  // Room layout:
+  // Outer interior: x in [1.0, 9.0], z in [0.5, 11.5]
+  // Dividing wall: z in [4.7, 5.5], with doorway opening x in (4.2, 5.8)
+  // Blue Lobby: z > 5.5 | Amber Storage Bay: z < 4.7
+  const BLOCKS = [
+    // Dividing wall West & East segments
+    { x0: 1.0, z0: 4.7, x1: 4.2, z1: 5.5, kind: "divider" },
+    { x0: 5.8, z0: 4.7, x1: 9.0, z1: 5.5, kind: "divider" },
+    // Blue Lobby west landmark pillar
+    { x0: 1.8, z0: 7.6, x1: 2.6, z1: 8.4, kind: "lobby_pillar" },
+    // Amber Storage Bay north-east cyan terminal column
+    { x0: 7.0, z0: 1.5, x1: 7.8, z1: 2.3, kind: "terminal" },
+  ];
+  if (SCENARIO === "obstacle") {
+    // Blocks direct center line between spawn (5.0, 9.6) and doorway (5.0, 5.1)
+    BLOCKS.push({ x0: 4.5, z0: 7.0, x1: 5.5, z1: 7.8, kind: "obstacle" });
+  }
+
+  const spawn = SCENARIO === "obstacle"
+    ? { x: 5.0, z: 9.6, yaw: 180 }
+    : { x: 3.4, z: 9.2, yaw: 225 };
+
+  const state = {
+    scenario: SCENARIO,
+    x: spawn.x,
+    z: spawn.z,
+    yaw: spawn.yaw,
+    menuOpen: SCENARIO === "menu",
+    locked: false,
+    keys: {},
+    wallBumps: 0,
+    distanceMoved: 0,
+    gameMs: 0,
+    frames: 0,
+  };
+
+  const modal = document.getElementById("modal");
+  const startBtn = document.getElementById("start-btn");
+  const canvas = document.getElementById("view");
+  const ctx = canvas.getContext("2d");
+
+  function syncModal() {
+    if (state.menuOpen) {
+      modal.classList.add("open");
+      startBtn.focus();
+    } else {
+      modal.classList.remove("open");
+    }
+  }
+  syncModal();
+
+  function dismissModal() {
+    if (!state.menuOpen) return;
+    state.menuOpen = false;
+    syncModal();
+  }
+
+  startBtn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    dismissModal();
+  });
+
+  window.addEventListener("keydown", (e) => {
+    if (state.menuOpen && (e.code === "Enter" || e.code === "Space")) {
+      e.preventDefault();
+      dismissModal();
+      return;
+    }
+    state.keys[e.code] = true;
+  });
+
+  window.addEventListener("keyup", (e) => {
+    state.keys[e.code] = false;
+  });
+
+  canvas.addEventListener("mousedown", (e) => {
+    if (state.menuOpen) return;
+    if (e.button === 0) canvas.requestPointerLock();
+  });
+
+  document.addEventListener("pointerlockchange", () => {
+    state.locked = document.pointerLockElement === canvas;
+  });
+
+  document.addEventListener("mousemove", (e) => {
+    if (state.locked && !state.menuOpen) {
+      state.yaw = ((state.yaw + e.movementX * YAW_PER_PX) % 360 + 360) % 360;
+    }
+  });
+
+  function normAngleDiff(a, b) {
+    let d = ((a - b) % 360 + 540) % 360 - 180;
+    return Math.abs(d);
+  }
+
+  function computeState() {
+    const yawDeg = Math.round(((state.yaw % 360 + 360) % 360) * 10) / 10;
+    const room = state.z > 5.5 ? "lobby" : (state.z >= 4.7 ? "threshold" : "target");
+    const clearedDoorway = state.z < 4.55;
+    const dx = 5.0 - state.x;
+    const dz = 5.1 - state.z;
+    const bearingToDoor = ((Math.atan2(dx, -dz) * 180 / Math.PI) % 360 + 360) % 360;
+    const facingBack = normAngleDiff(yawDeg, bearingToDoor) <= 35;
+    let grade = 0;
+    if (!state.menuOpen) {
+      if (clearedDoorway && facingBack) grade = 2;
+      else if (state.z <= 5.5) grade = 1;
+    }
+    return {
+      scenario: state.scenario,
+      x: Math.round(state.x * 1000) / 1000,
+      z: Math.round(state.z * 1000) / 1000,
+      yaw_deg: yawDeg,
+      room,
+      cleared_doorway: clearedDoorway,
+      facing_back: facingBack,
+      grade,
+      menu_open: state.menuOpen,
+      locked: state.locked,
+      wall_bumps: state.wallBumps,
+      distance_moved: Math.round(state.distanceMoved * 1000) / 1000,
+      game_ms: Math.round(state.gameMs),
+    };
+  }
+
+  window.__benchmarkState = computeState;
+  if (EXPOSE_STATE) {
+    window.joshuaState = computeState;
+  }
+
+  function collides(px, pz) {
+    if (px - RADIUS < 1.0 || px + RADIUS > 9.0 || pz - RADIUS < 0.5 || pz + RADIUS > 11.5) {
+      return true;
+    }
+    for (const b of BLOCKS) {
+      if (px + RADIUS > b.x0 && px - RADIUS < b.x1 && pz + RADIUS > b.z0 && pz - RADIUS < b.z1) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function stepPhysics(dt) {
+    if (state.menuOpen || dt <= 0) return;
+    let fwd = 0, right = 0;
+    if (state.keys.KeyW || state.keys.ArrowUp) fwd += 1;
+    if (state.keys.KeyS || state.keys.ArrowDown) fwd -= 1;
+    if (state.keys.KeyD || state.keys.ArrowRight) right += 1;
+    if (state.keys.KeyA || state.keys.ArrowLeft) right -= 1;
+    if (!fwd && !right) return;
+
+    const len = Math.hypot(fwd, right);
+    fwd /= len;
+    right /= len;
+    const rad = state.yaw * Math.PI / 180;
+    const sinY = Math.sin(rad);
+    const cosY = Math.cos(rad);
+    const vx = (fwd * sinY + right * cosY) * SPEED * dt;
+    const vz = (fwd * (-cosY) + right * sinY) * SPEED * dt;
+
+    const oldX = state.x, oldZ = state.z;
+    let bumped = false;
+    if (!collides(state.x + vx, state.z)) {
+      state.x += vx;
+    } else {
+      bumped = true;
+    }
+    if (!collides(state.x, state.z + vz)) {
+      state.z += vz;
+    } else {
+      bumped = true;
+    }
+    if (bumped && Math.hypot(state.x - oldX, state.z - oldZ) < 0.01 * SPEED * dt) {
+      state.wallBumps += 1;
+    } else {
+      state.distanceMoved += Math.hypot(state.x - oldX, state.z - oldZ);
+    }
+  }
+
+  // Analytical ray-AABB / outer-room cast for crisp doorway edges & jambs
+  function castRay(ox, oz, dx, dz) {
+    let bestT = 1e9;
+    let hitSide = 0; // 0 = X-facing (east/west), 1 = Z-facing (north/south)
+    let hitKind = "outer";
+
+    function testSeg(t, x, z, side, kind) {
+      if (t > 1e-5 && t < bestT) {
+        bestT = t;
+        hitSide = side;
+        hitKind = kind;
+      }
+    }
+
+    // Outer room bounds
+    if (dx < -1e-6) {
+      const t = (1.0 - ox) / dx;
+      const z = oz + t * dz;
+      testSeg(t, 1.0, z, 0, z > 5.1 ? "lobby_wall" : "bay_wall");
+    } else if (dx > 1e-6) {
+      const t = (9.0 - ox) / dx;
+      const z = oz + t * dz;
+      testSeg(t, 9.0, z, 0, z > 5.1 ? "lobby_wall" : "bay_wall");
+    }
+    if (dz < -1e-6) {
+      const t = (0.5 - oz) / dz;
+      testSeg(t, ox + t * dx, 0.5, 1, "bay_wall");
+    } else if (dz > 1e-6) {
+      const t = (11.5 - oz) / dz;
+      testSeg(t, ox + t * dx, 11.5, 1, "lobby_wall");
+    }
+
+    // Solid interior blocks
+    for (const b of BLOCKS) {
+      if (dx > 1e-6 && ox <= b.x0) {
+        const t = (b.x0 - ox) / dx;
+        const z = oz + t * dz;
+        if (z >= b.z0 && z <= b.z1) testSeg(t, b.x0, z, 0, (b.kind === "divider" && b.x0 === 5.8) ? "jamb" : b.kind);
+      } else if (dx < -1e-6 && ox >= b.x1) {
+        const t = (b.x1 - ox) / dx;
+        const z = oz + t * dz;
+        if (z >= b.z0 && z <= b.z1) testSeg(t, b.x1, z, 0, (b.kind === "divider" && b.x1 === 4.2) ? "jamb" : b.kind);
+      }
+      if (dz > 1e-6 && oz <= b.z0) {
+        const t = (b.z0 - oz) / dz;
+        const x = ox + t * dx;
+        if (x >= b.x0 && x <= b.x1) testSeg(t, x, b.z0, 1, b.kind === "divider" ? "lobby_div" : b.kind);
+      } else if (dz < -1e-6 && oz >= b.z1) {
+        const t = (b.z1 - oz) / dz;
+        const x = ox + t * dx;
+        if (x >= b.x0 && x <= b.x1) testSeg(t, x, b.z1, 1, b.kind === "divider" ? "bay_div" : b.kind);
+      }
+    }
+
+    const hx = ox + bestT * dx;
+    const hz = oz + bestT * dz;
+    let texU = hitSide === 0 ? hz : hx;
+    texU = texU - Math.floor(texU);
+    return { dist: bestT, side: hitSide, kind: hitKind, u: texU, hx, hz };
+  }
+
+  function wallColors(kind, side, dist) {
+    const shade = Math.max(0.28, 1 - dist * 0.055) * (side === 0 ? 0.84 : 1.0);
+    let base, stripe;
+    switch (kind) {
+      case "bay_wall":
+      case "bay_div":
+        base = [212, 118, 48];     // warm amber / terracotta
+        stripe = [72, 224, 128];   // bright green mid-band
+        break;
+      case "terminal":
+        base = [28, 165, 198];     // cyan landmark terminal
+        stripe = [170, 250, 255];
+        break;
+      case "jamb":
+        base = [192, 178, 152];    // stone doorframe jamb
+        stripe = [255, 200, 82];
+        break;
+      case "obstacle":
+        base = [76, 84, 96];       // dark central pillar
+        stripe = [235, 92, 74];
+        break;
+      case "lobby_pillar":
+        base = [52, 66, 92];       // dark west lobby pillar
+        stripe = [120, 175, 235];
+        break;
+      default: // lobby_wall, lobby_div
+        base = [64, 108, 176];     // slate blue lobby
+        stripe = [245, 204, 72];   // bright yellow mid-band
+        break;
+    }
+    const r = Math.round(base[0] * shade);
+    const g = Math.round(base[1] * shade);
+    const b = Math.round(base[2] * shade);
+    const sr = Math.round(stripe[0] * shade);
+    const sg = Math.round(stripe[1] * shade);
+    const sb = Math.round(stripe[2] * shade);
+    return {
+      wall: `rgb(${r},${g},${b})`,
+      band: `rgb(${sr},${sg},${sb})`,
+      edge: `rgb(${Math.round(r * 0.65)},${Math.round(g * 0.65)},${Math.round(b * 0.65)})`,
+    };
+  }
+
+  function render() {
+    const W = canvas.width;
+    const H = canvas.height;
+    const halfH = H >> 1;
+
+    // Room-tinted sky & floor so lobby vs target room reads immediately
+    const inTarget = state.z < 5.1;
+    ctx.fillStyle = inTarget ? "#2e2017" : "#152033";
+    ctx.fillRect(0, 0, W, halfH);
+    ctx.fillStyle = inTarget ? "#573d28" : "#243247";
+    ctx.fillRect(0, halfH, W, H - halfH);
+
+    const yawRad = state.yaw * Math.PI / 180;
+    const stripW = 2;
+    for (let x = 0; x < W; x += stripW) {
+      const camX = ((x + stripW * 0.5) / W - 0.5) * 2 * TAN_HALF_FOV;
+      const rayAngle = yawRad + Math.atan(camX);
+      const dx = Math.sin(rayAngle);
+      const dz = -Math.cos(rayAngle);
+      const hit = castRay(state.x, state.z, dx, dz);
+      const perp = Math.max(0.1, hit.dist * Math.cos(rayAngle - yawRad));
+      const wallH = Math.min(H * 2.5, (H * 0.88) / perp);
+      const top = Math.round(halfH - wallH * 0.5);
+      const height = Math.round(wallH);
+
+      const palette = wallColors(hit.kind, hit.side, perp);
+      ctx.fillStyle = (hit.u < 0.04 || hit.u > 0.96) ? palette.edge : palette.wall;
+      ctx.fillRect(x, top, stripW, height);
+
+      // Horizontal stripe across mid-height
+      const bandTop = Math.round(top + height * 0.44);
+      const bandH = Math.max(2, Math.round(height * 0.12));
+      ctx.fillStyle = palette.band;
+      ctx.fillRect(x, bandTop, stripW, bandH);
+    }
+
+    // Center crosshair
+    ctx.fillStyle = state.locked ? "#7ce8ff" : "#ffd166";
+    ctx.fillRect((W >> 1) - 2, (H >> 1) - 2, 4, 4);
+
+    // Bottom-left RPG compass bar (matches New Vegas habit)
+    const cX = 16, cY = H - 40, cW = 220, cH = 26;
+    ctx.fillStyle = "rgba(10, 14, 22, 0.78)";
+    ctx.fillRect(cX, cY, cW, cH);
+    ctx.strokeStyle = "#8ab4e8";
+    ctx.lineWidth = 1;
+    ctx.strokeRect(cX + 0.5, cY + 0.5, cW - 1, cH - 1);
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(cX + 2, cY + 2, cW - 4, cH - 4);
+    ctx.clip();
+    ctx.font = "bold 12px Segoe UI, sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    const marks = [
+      [0, "N"], [45, "NE"], [90, "E"], [135, "SE"],
+      [180, "S"], [225, "SW"], [270, "W"], [315, "NW"],
+    ];
+    for (const [deg, label] of marks) {
+      const diff = ((deg - state.yaw) % 360 + 540) % 360 - 180;
+      if (Math.abs(diff) <= 75) {
+        const px = cX + cW * 0.5 + (diff / 75) * (cW * 0.48);
+        ctx.fillStyle = label === "N" ? "#ffd166" : "#d9e6f5";
+        ctx.fillText(label, px, cY + cH * 0.54);
+      }
+    }
+    ctx.restore();
+    // Center tick
+    ctx.fillStyle = "#ffd166";
+    ctx.fillRect(cX + (cW >> 1) - 1, cY, 2, 5);
+  }
+
+  let lastReportGameMs = -1000;
+  let lastReportSig = "";
+  function maybeReport() {
+    if (!REPORT || state.frames < 4) return;
+    const snap = computeState();
+    const sig = `${snap.room}:${snap.grade}:${snap.locked}:${snap.menu_open}:${snap.wall_bumps}`;
+    if (sig === lastReportSig && (state.gameMs - lastReportGameMs) < 200) return;
+    lastReportSig = sig;
+    lastReportGameMs = state.gameMs;
+    fetch("/telemetry", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(snap),
+    }).catch(() => {});
+  }
+
+  let lastAt = null;
+  function frame(at) {
+    if (lastAt !== null) {
+      const dtMs = Math.max(0, at - lastAt);
+      const dt = Math.min(0.1, dtMs / 1000);
+      state.gameMs += dtMs;
+      stepPhysics(dt);
+    }
+    lastAt = at;
+    state.frames += 1;
+    render();
+    maybeReport();
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

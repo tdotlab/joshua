@@ -36,6 +36,7 @@ class Session:
         self.process = proc
         self.launched = launched
         self.frame = None
+        self._skip_change = False
         self.hwnd = None
         self.appeared = None  # when the window of a game started here first showed
         self.activity = keyboard.UserActivity()
@@ -245,7 +246,9 @@ class Session:
             warning, newer = self._check_still(frame)
             if newer:
                 frame = newer
-        changed = capture.visual_change(previous, frame, self.game.ignore_areas) if previous and frame else None
+        skip_change, self._skip_change = self._skip_change, False
+        changed = (capture.visual_change(previous, frame, self.game.ignore_areas)
+                   if previous and frame and not skip_change else None)
         age = None
         if self.hold.kind == "none" and self.appeared is not None:
             age = round(time.monotonic() - self.appeared)
@@ -287,6 +290,9 @@ class Session:
         if not hidden and not warning:
             warning, newer = self._check_still(frame)
             frame = newer or frame
+        if self.hold.capture_first and frame is not None:
+            # repause saves the pause menu in self.frame, so the next live step must not diff against it.
+            self._skip_change = True
         return True, Result(frame, 0, 0, None, hidden, self.hold.state(), warning)
 
     def _check_still(self, shown):

@@ -138,6 +138,24 @@ class ProtocolTests(unittest.TestCase):
         self.assertFalse(reply["result"]["isError"])
         self.assertNotIn("noticeably", text)
 
+    def test_takeover_uses_zero_settle_for_browser_and_500_for_window(self):
+        self.server.handle(request("tools/call", {"name": "start_game", "arguments": {"game": "web"}}), client="a")
+        self.server.leave("a")
+        with mock.patch.object(self.server.session, "step",
+                               return_value=Result(self.server.session.frame, 0, 0, state="clock")) as step:
+            self.server.handle(request("tools/call", {"name": "start_game", "arguments": {"game": "web"}}), client="b")
+        step.assert_called_once_with([], settle_ms=0)
+
+        window_game = config.Game("toy", config.PROJECT / "README.md", hold="none")
+        with mock.patch.object(config, "load", lambda: {"toy": window_game}):
+            self.server.handle(request("tools/call", {"name": "end_session"}), client="b")
+            self.server.handle(request("tools/call", {"name": "start_game", "arguments": {"game": "toy"}}), client="a")
+            self.server.leave("a")
+            with mock.patch.object(self.server.session, "step",
+                                   return_value=Result(self.server.session.frame, 0, 500, state="unheld")) as step:
+                self.server.handle(request("tools/call", {"name": "start_game", "arguments": {"game": "toy"}}), client="b")
+            step.assert_called_once_with([], settle_ms=500)
+
 
 class TidyTests(unittest.TestCase):
     def setUp(self):
