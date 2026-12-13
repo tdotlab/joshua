@@ -1,6 +1,6 @@
 # Status
 
-As of 2026-12-06. Experimental. Registered with Claude Code (user scope) as
+As of 2026-12-07. Experimental. Registered with Claude Code (user scope) as
 `joshua`, with a local `games.json` listing Daggerfall, Redguard and Fallout:
 New Vegas. The server connects and lists them; Claude Code has not played
 through that registration yet. Also registered with Codex, which has (below). An
@@ -97,31 +97,27 @@ has Playwright (the system Python does not).
   walked at the wrong wall with the compass reading south, then ended in the room
   it started in. No save file changed. Nothing in the skill makes an agent check
   that it arrived before saying so.
-- Universal gameplay & telemetry improvements, 2026-12-06:
-  - Audited `cb0940a` (screenshot rectangle post-check, browser frame flushing,
-    dead session cleanup in `tidy`, and `WS_EX_TRANSPARENT` overlay checks;
-    checked live desktop windows with no false triggers).
-  - Added turn-to-turn perceptual change telemetry (`Result.changed`,
-    `capture.visual_change` / `decode_png_rgb` / `rgb_visual_change` at 16/255
-    per channel outside `ignore_areas` for window games, and scaled 160 px CDP
-    thumbnails for browser games). Calibrated on archived New Vegas screenshots:
-    wall-pushing steps changed `0.4%–2.8%` while unobstructed walking and turning
-    changed `28%–54%`.
-  - Repaired edge cases: skipped diffing against the pause-menu frame after
-    `repause()` on `capture: "before_pause"` games, kept browser game clocks
-    still (`settle_ms=0`) on client takeover, and suppressed `check_pause: false`
-    suggestions in `trial.py` when whole-view movement persists.
-  - Built the deterministic headless browser spatial/UI benchmark
-    (`benchmarks/doorway.html`, `benchmarks/serve_benchmark.py`) with `doorway`,
-    `obstacle`, and `menu` scenarios and `/grade` telemetry.
-  - Expanded `timeline.ALIASES` (`return`, `spacebar`, `control`, `arrow*`,
-    `l/r` modifiers, `pgup`, `pgdn`, `del`, `ins`) under the same safety guards,
-    and sharpened `Server.INSTRUCTIONS` and `step` descriptions.
-  - Rewrote `skills/joshua/SKILL.md` for all agents and games: orient from
-    HUD/compass before moving, calibrate and scale steps, read change telemetry
-    to break stuck loops, overshoot 3D doorway/corner thresholds, and verify
-    landmarks geometrically; moved rare pause/menu edge cases to a compact
-    reference section.
+- Change figure, benchmark and skill rewrite, 2026-12-06 to 12-07:
+  - Each step now says how much of the picture changed since the last
+    screenshot (pixels moving more than 16/255 per channel, outside the game's
+    ignore areas). On archived New Vegas screenshots, walking into a wall changed
+    0.4% to 2.8% of the picture; walking or turning freely changed 28% to 54%.
+    Those figures come from one game; a dark scene elsewhere may walk freely
+    under 15%. No live agent has used the figure yet.
+  - A headless browser benchmark (`benchmarks/`) has doorway, obstacle and menu
+    scenarios and grades each run itself from the page's geometry: 0 short, 1
+    in the doorway or not facing back, 2 through and facing back. It needs no
+    screen or keyboard. No agent has been graded on it yet.
+  - The skill was rewritten for all agents and games: orient first, read the
+    change figure to stop pushing into walls, walk past doorways, and name
+    landmarks that prove arrival. Untested in play. Two risks: it dropped the
+    "write what you expect" line that helped a weak model, and its doorway
+    advice is close to the benchmark's answer, so a benchmark score partly
+    measures whether the agent read the skill.
+  - Also: the screenshot rectangle is checked after capture, browser frames are
+    flushed, dead sessions are tidied, `try_pause` no longer offers
+    `"check_pause": false` when the whole view keeps moving, and more key names
+    are accepted (`return`, `spacebar`, `pgup` and so on).
 - Browser games, 2026-11-27, Playwright 1.65.2:
   - 25 safe tests (the step player against a stand-in page: key and button
     changes, clock slices, look spread, release on failure and its retry,

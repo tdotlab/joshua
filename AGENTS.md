@@ -19,7 +19,10 @@ Read [README.md](README.md), then [docs/STATUS.md](docs/STATUS.md).
   input (opt-in); `test_browser_live.py` plays `browserpage.html` headless,
   whenever Playwright is installed
 - `skills/joshua/SKILL.md`: Agent Skill for agents playing through Joshua
+- `benchmarks/`: headless browser doorway/obstacle/menu benchmark that grades
+  runs itself; see its README
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): how it works and why
+- [docs/ROADMAP.md](docs/ROADMAP.md): plan and verification track
 - [docs/BROWSER.md](docs/BROWSER.md): browser-game design, measurements and
   what building it found
 
