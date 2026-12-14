@@ -127,8 +127,8 @@ has Playwright (the system Python does not).
   the grade (7 of 7); the three failures ran out of turns without claiming
   anything. They had crossed, turned, then kept strafing to centre the doorway,
   lost track of which side they were on and ran out the budget. One run said the
-  view was "stuck inside the wall", which may be the camera clipping through a
-  wall in `doorway.html`. The benchmark is far easier to read than New Vegas, so
+  view was "stuck inside the wall"; the screenshot shows it was only backed against a
+  blank lobby wall, not a rendering fault. The benchmark is far easier to read than New Vegas, so
   the honest claims here do not show the false claims there are fixed.
 - Meta models through Hermes: Hermes's meta-ai provider replaces images in tool
   results with text, so a Muse model playing through Hermes would not see
@@ -288,9 +288,9 @@ has Playwright (the system Python does not).
 
 See [ROADMAP.md](ROADMAP.md) for the full 3-pillar plan and verification track.
 
-Benchmark next: raise the turn cap or tell the agent to stop once the doorway is in view, run
-more than five a side, try `bench-obstacle`, and check the camera clipping into
-walls in `doorway.html`.
+Benchmark next: test a skill line telling the agent to stop once the final screenshot proves
+the goal, run more than five a side, and try `bench-obstacle`. The Meta key used for Ember needs
+billing set up first (402 `billing_not_configured` since 2026-12-14).
 
 Run `JOSHUA_LIVE=1` (`pausebox.py`) and alternating-arm live doorway/game runs
 (New Vegas, Daggerfall, or Redguard) once the user approves taking screen and
