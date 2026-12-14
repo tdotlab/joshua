@@ -1,6 +1,6 @@
 # Status
 
-As of 2026-12-07. Experimental. Registered with Claude Code (user scope) as
+As of 2026-12-13. Experimental. Registered with Claude Code (user scope) as
 `joshua`, with a local `games.json` listing Daggerfall, Redguard and Fallout:
 New Vegas. The server connects and lists them; Claude Code has not played
 through that registration yet. Also registered with Codex, which has (below). An
@@ -118,6 +118,22 @@ has Playwright (the system Python does not).
     flushed, dead sessions are tidied, `try_pause` no longer offers
     `"check_pause": false` when the whole view keeps moving, and more key names
     are accepted (`return`, `spacebar`, `pgup` and so on).
+- Doorway benchmark, 2026-12-13: muse-ember-1.1 (reasoning medium, no memory,
+  through a small direct loop on Meta's Responses API) ran `bench-doorway` ten
+  times, alternating with and without the skill (order N S S N N S S N N S, cap
+  60 model calls). With the skill 4 of 5 reached grade 2, without 3 of 5; five a
+  side cannot tell those apart. Successful skill runs were about twice as quick
+  (median 18 steps, 66 s, against 32 steps, 136 s). Every success claim matched
+  the grade (7 of 7); the three failures ran out of turns without claiming
+  anything. They had crossed, turned, then kept strafing to centre the doorway,
+  lost track of which side they were on and ran out the budget. One run said the
+  view was "stuck inside the wall", which may be the camera clipping through a
+  wall in `doorway.html`. The benchmark is far easier to read than New Vegas, so
+  the honest claims here do not show the false claims there are fixed.
+- Meta models through Hermes: Hermes's meta-ai provider replaces images in tool
+  results with text, so a Muse model playing through Hermes would not see
+  Joshua's screenshots. Meta's Responses API does accept them (checked
+  2026-12-13); its Chat Completions API does not.
 - Browser games, 2026-11-27, Playwright 1.65.2:
   - 25 safe tests (the step player against a stand-in page: key and button
     changes, clock slices, look spread, release on failure and its retry,
@@ -272,10 +288,9 @@ has Playwright (the system Python does not).
 
 See [ROADMAP.md](ROADMAP.md) for the full 3-pillar plan and verification track.
 
-Evaluate an agent (e.g. Muse over Tailscale) on the headless spatial/UI
-browser benchmarks (`benchmarks/doorway.html` via `benchmarks/serve_benchmark.py`,
-reading `/grade`) to validate the updated skill and change telemetry with zero
-desktop takeover.
+Benchmark next: raise the turn cap or tell the agent to stop once the doorway is in view, run
+more than five a side, try `bench-obstacle`, and check the camera clipping into
+walls in `doorway.html`.
 
 Run `JOSHUA_LIVE=1` (`pausebox.py`) and alternating-arm live doorway/game runs
 (New Vegas, Daggerfall, or Redguard) once the user approves taking screen and
