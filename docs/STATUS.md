@@ -33,8 +33,11 @@ has Playwright (the system Python does not).
   - Claude Haiku was asked to walk from outside Doc Mitchell's house to the
     Prospector Saloon and quicksave, and failed: 33 calls, ended inside a house
     it took for a bar, and its F5 was lost as above. The quicksave location
-    (`Goodsprings Home`) is the grade. It reported no blocked stop while walking
-    into fences.
+    (`Goodsprings Home`) is the grade. No blocked stop fired; Haiku said it ran
+    into fences, which was not confirmed.
+  - A new session attaching to a game an earlier session left paused assumes it
+    is running, so the pause toggle starts inverted (F5 lost 6 times in 6 until
+    `repause`). This entry has `check_pause` off, so nothing warned.
 - Built 2026-12-18: the strip from during a step, ending a
   step when blocked, `turn` and `look_around` (games with `degrees_per_100px`),
   and session records. The blocked check was tuned and then checked on
