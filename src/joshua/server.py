@@ -456,13 +456,16 @@ class Server:
         if asked < watch.MIN_WATCH_MS and not any(segment.picture for segment in parsed):
             result = session.step(parsed, settle_ms=settle_ms)
             return self._describe(result, blocked=" ".join([*aimed, *self._stuck(parsed, result)]))
-        watcher = watch.Watcher(stop_when_blocked)
+        watcher = watch.Watcher(stop_when_blocked, view_moves=bool(session.game.degrees_per_100px))
         result = session.step(parsed, settle_ms=settle_ms, watcher=watcher)
         blocked = None
         if watcher.blocked:
             blocked = (f"Joshua ended the input there, {asked} ms having been asked for, because {watcher.blocked}:"
                        " you are probably blocked. If you were still getting somewhere, set stop_when_blocked"
                        " to false.")
+        elif watcher.stalling:
+            blocked = ("By the end the view had stopped getting anywhere new, though a movement key was held: something"
+                       " may be in the way.")
         said = [*aimed, *([blocked] if blocked else []), *self._stuck(parsed, result)]
         content = self._describe(result, blocked=" ".join(said))
         strip = watcher.strip(result.played_ms)

@@ -6,6 +6,7 @@ import io
 import json
 import math
 import os
+import random
 import tempfile
 import unittest
 from pathlib import Path
@@ -62,9 +63,9 @@ class WatcherTests(unittest.TestCase):
     def test_repeating_scenery_passed_at_speed_does_not_end_the_walk(self):
         self.assertIsNone(self.ends([picture(n) for n in (0, 60, 10, 80) * 5]))
 
-    def ends(self, pictures):
+    def ends(self, pictures, view_moves=False):
         """The ms at which a walk showing these, one per sample, is ended."""
-        watcher, shots = watch.Watcher(), iter(pictures)
+        watcher, shots = watch.Watcher(view_moves=view_moves), iter(pictures)
         watcher.begin(lambda width: next(shots))
         segment = timeline.Segment(ms=200 * len(pictures), keys=("w",))
         return next((at for at in range(200, segment.ms + 1, 200) if watcher(0, segment, at)), None)
@@ -73,6 +74,48 @@ class WatcherTests(unittest.TestCase):
         watcher = watch.Watcher()
         self.assertEqual(play(watcher, [0] * 10), 1000)
         self.assertIn("did not change while w was held", watcher.blocked)
+
+    def test_a_flicker_does_not_hide_a_view_that_never_moves(self):
+        # New Vegas: walking against a door, up to 0.03% of the picture flickers.
+        wide, high = 100, 100
+        def flicker(pixels):
+            return watch.Picture(wide, high, b"\xff" * 3 * pixels + bytes(3 * (wide * high - pixels)))
+
+        self.assertEqual(self.ends([flicker(n) for n in (0, 3, 0, 3, 0, 3, 0)]), 1000)
+        # Something as small that gets somewhere is progress.
+        def speck(at):
+            return watch.Picture(wide, high, bytes(9 * at) + b"\xff" * 9 + bytes(3 * wide * high - 9 * at - 9))
+
+        self.assertIsNone(self.ends([speck(n) for n in range(15)]))
+
+    def test_moving_clouds_do_not_hide_a_stuck_player_where_the_whole_view_should_move(self):
+        wide, high = 60, 40
+        ground = random.Random(1).choices(range(256), k=2 * wide * high)
+
+        def view(cloud, walked=0):
+            """Rough ground, with a band a tenth of the height that changes by itself."""
+            shades = [200 + 20 * (cloud % 3) if row < 4 else ground[row * wide + (column + walked) % wide]
+                      for row in range(high) for column in range(wide)]
+            return watch.Picture(wide, high, bytes(shade for shade in shades for _ in range(3)))
+
+        stuck = [view(n) for n in range(12)]
+        self.assertEqual(self.ends(stuck, view_moves=True), 1200)
+        self.assertIsNone(self.ends(stuck), "with a fixed camera, the band may be the player getting somewhere")
+        self.assertIsNone(self.ends([view(n, walked=n) for n in range(12)], view_moves=True))
+
+    def test_a_walk_that_stalls_as_the_input_ends_is_noticed(self):
+        watcher = watch.Watcher()
+        self.assertIsNone(play(watcher, [0, 30, 30, 30, 0, 0]))
+        self.assertTrue(watcher.stalling)
+        self.assertIsNone(watcher.blocked)
+        for shares in ([0, 30, 30, 30, 30], [0, 30, 30, 30, 0]):  # still walking, or only one sample to go by
+            watcher = watch.Watcher()
+            play(watcher, shares)
+            self.assertFalse(watcher.stalling)
+        watcher = watch.Watcher()
+        play(watcher, [0, 30, 0, 0, 0, 0, 0])
+        self.assertTrue(watcher.blocked)
+        self.assertFalse(watcher.stalling, "ending the walk already says so")
 
     def test_a_quiet_scene_or_a_small_sprite_does_not_end_the_walk(self):
         def sprite(at):
@@ -272,6 +315,11 @@ class StepToolTests(ToolTests):
         reply = self.call("step", segments=[{"ms": 5000, "keys": ["w"]}], stop_when_blocked=False)
         self.assertIn("Input played for 5000 ms.", self.said(reply))
         self.assertTrue(self.call("step", segments=[{"ms": 5000}], stop_when_blocked="no")["isError"])
+
+    def test_a_walk_that_ends_against_something_says_so(self):
+        self.assertIn("something may be in the way", self.said(self.call("step", segments=[{"ms": 800, "keys": ["w"]}])))
+        for segments in ([{"ms": 800}], [{"ms": 800, "keys": ["w"]}, {"ms": 400}]):
+            self.assertNotIn("in the way", self.said(self.call("step", segments=segments)))
 
 
 class PictureTests(ToolTests):

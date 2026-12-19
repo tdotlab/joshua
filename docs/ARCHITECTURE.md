@@ -162,7 +162,26 @@ over 96 recorded walks in the doorway benchmark, bright and dark, with the
 player's real position known, it missed no wall, noticed each within 1.8 s (2.2 s in a
 later live run in the dark), and ended no walk at normal speed; it did end one
 that scraped along a wall at a third of it.
-It has not been tried on a commercial game.
+
+Outdoors in New Vegas that was not enough: clouds, grass and dust kept changing up
+to 9% of the view from one picture to the next while the player stood jammed against
+a fence. So where `degrees_per_100px` says the mouse turns the view, a second
+check asks whether the whole view moved: the change over three samples must reach a
+quarter of what shifting the picture three pixels sideways would cause. Scaling by
+the scene matters, since a dark room changes little however far you walk. Over
+24 recorded New Vegas walks, the 8 that were blocked from the start scored 0 to 0.2
+(0.39 once), sliding slowly along a fence 0.53 or more, and free walking 0.86 or
+more. The check ended all 8, and the 4 that ran into something partway, and none
+of the free ones. Their true positions are not known, only what the pictures show.
+Games with a fixed camera do not get this check, because there a small
+moving part of the picture may be the player.
+
+Ending a walk takes four samples, about a second, and players often walk for less.
+If at least two in a row were getting nowhere as the input ended, the step says
+something may be in the way. Cut off at every length from 800 ms, 48 new
+benchmark walks (bright and dark) got that note wrongly 5 times out of 471 while
+moving, each time at a quarter of walking speed or less. In the dark it
+came for only about half the cut-offs that were blocked.
 
 A segment with `"picture": true` gets one as it ends instead, 426 pixels wide, and
 these replace the strip; the blocked check goes on as before. If the end passes

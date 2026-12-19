@@ -27,8 +27,19 @@ MOVE_KEYS = ("w", "a", "s", "d", "up", "down", "left", "right")
 SEEN_BEFORE = 2.0        # and at most a third of the most that the walk changed in one sample
 BOBBING = 8.0            # from one sample to the next, at most
 UNCHANGED = 0.02
+# New Vegas, blocked: the picture stands still but for a flicker of up to 0.03. Progress, however slow, adds up,
+# so a view is only frozen if it is this close to every one of the last STALL_SAMPLES pictures.
+FLICKER = 0.05
+# Outdoors, clouds, grass and dust move on while a player is stuck: up to 9 from one sample to the next. But where
+# the mouse turns the view, walking moves all of it, about as much as shifting the picture by a few pixels does.
+# New Vegas, change over DRIFT_SAMPLES as a share of that: stuck, 0.01 to 0.2 (once 0.39); sliding slowly along a
+# fence, 0.53 and up; walking, 0.86 and up. In the bright benchmark: 0, and 1.05 and up.
+DRIFT = 0.25
+DRIFT_SAMPLES = 3
+SHIFT_PIXELS = 3
 RECENT_SAMPLES = 10
 STALL_SAMPLES = 4        # in a row
+LATE_SAMPLES = 2         # in a row as the input ends: too few to end it for, but worth a word
 
 TURN_MS = 300            # for each quarter of a look around
 REST_MS = 200
@@ -58,6 +69,13 @@ def change(before, after):
     return capture.rgb_visual_change(before.rgb, after.rgb, after.width, after.height, after.ignore)
 
 
+def if_shifted(picture):
+    """The change if everything in the picture moved a few pixels sideways."""
+    cut = SHIFT_PIXELS * 3
+    return capture.rgb_visual_change(picture.rgb, picture.rgb[cut:] + picture.rgb[:cut], picture.width,
+                                     picture.height, picture.ignore)
+
+
 def side_by_side(pictures, times=()):
     """The pictures as one image, or None if they are not all the same height."""
     if not pictures or len({picture.height for picture in pictures}) != 1:
@@ -69,9 +87,11 @@ def side_by_side(pictures, times=()):
 class Watcher:
     """Samples a step: keeps pictures for a strip, and ends the input when a walk is blocked."""
 
-    def __init__(self, stop_when_blocked=True):
+    def __init__(self, stop_when_blocked=True, view_moves=False):
+        """view_moves: walking moves the whole view, as in first person, and not just a figure in it."""
         self.blocked = None      # what was seen, if the input was ended for it
         self._stop = stop_when_blocked
+        self._view_moves = view_moves
         self._grab = lambda width: None
         self._samples = []       # (ms into the input, Picture)
         self._index, self._before, self._ms = None, 0, 0
@@ -136,14 +156,29 @@ class Watcher:
         step = change(last, picture)
         self._most = max(self._most, step)
         near = min(SEEN_BEFORE, self._most / 3)
-        if step <= UNCHANGED or (step <= BOBBING and any(change(old, picture) <= near for old in older)):
+        frozen = step <= UNCHANGED or all(change(old, picture) <= FLICKER for old in self._recent[-STALL_SAMPLES:-1])
+        if frozen or (step <= BOBBING and any(change(old, picture) <= near for old in older)):
             self._still += 1
+        elif self._drifting(picture):
+            # Compared over several samples, so the first time already tells of more than one.
+            self._still = max(self._still + 1, LATE_SAMPLES)
         else:
             self._still, self._moved = 0, True
         if self._still >= STALL_SAMPLES:
             self.blocked = (f"the view {'stopped getting anywhere new' if self._moved else 'did not change'}"
                             f" while {'+'.join(moving)} was held")
         return self.blocked is not None
+
+    def _drifting(self, picture):
+        """Whether only parts of a view that should all be moving have moved lately."""
+        if not self._view_moves or len(self._recent) <= DRIFT_SAMPLES:
+            return False
+        return change(self._recent[-1 - DRIFT_SAMPLES], picture) < DRIFT * if_shifted(picture)
+
+    @property
+    def stalling(self):
+        """Whether a walk that was not ended seemed blocked as the input finished."""
+        return not self.blocked and self._still >= LATE_SAMPLES
 
     def strip(self, played):
         """The moments asked for; or some from the middle, or None if it was short or nothing changed."""
