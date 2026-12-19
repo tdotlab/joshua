@@ -107,6 +107,29 @@ class PlayerTests(unittest.TestCase):
                 timeline.parse([{"ms": 20, "keys": ["w"], "buttons": ["left"]}]))
         self.assertEqual([up for _, up in self.releases()], [False, True])
 
+    def test_a_watcher_sees_the_segments_and_can_end_them(self):
+        seen = []
+
+        def watcher(index, segment, at, left):
+            seen.append((index, round(at + left)))
+            return index == 1
+
+        played, reason = self.player().play(
+            timeline.parse([{"ms": 40, "keys": ["w"]}, {"ms": 5000, "keys": ["w", "a"]}, {"ms": 5000}]), watcher)
+        self.assertIsNone(reason)
+        self.assertLess(played, 2000)
+        self.assertEqual(seen[0], (0, 40))
+        self.assertEqual(seen[-1], (1, 5000))
+        self.assertEqual([up for _, up in self.releases()], [False, False, True, True])
+
+    def test_a_watcher_that_fails_does_not_leave_keys_held(self):
+        def watcher(*_):
+            raise RuntimeError("bug")
+
+        with self.assertRaises(RuntimeError):
+            self.player().play(timeline.parse([{"ms": 50, "keys": ["w"]}]), watcher)
+        self.assertEqual([up for _, up in self.releases()], [False, True])
+
     def test_one_release_that_fails_does_not_keep_the_others_held(self):
         attempts = []
 
@@ -725,6 +748,50 @@ class SessionStepTests(unittest.TestCase):
             self.addCleanup(patcher.stop)
         return session
 
+    def glance(self, session, obstruction=lambda area: None, covered=lambda: None, rgb=b"\1" * (320 * 180 * 3)):
+        with mock.patch.object(window, "client_area", lambda _: (0, 0, 2560, 1440)), \
+                mock.patch.object(window, "dpi", lambda _: 96), \
+                mock.patch.object(session, "_obstruction", obstruction), \
+                mock.patch.object(session, "_covered", covered), \
+                mock.patch.object(session_module.capture, "grab_rgb", return_value=(320, 180, rgb)) as grab:
+            return session._glance(320), grab.called
+
+    def test_a_glance_scales_ignored_areas_and_keeps_the_screenshot(self):
+        session = self.make(ignore_areas=((10, 10, 101, 51),))
+        session.frame = before = frame(b"same")
+        taken, _ = self.glance(session)
+        self.assertEqual((taken.width, taken.height, taken.ignore), (320, 180, ((2, 2, 26, 13),)))
+        self.assertIs(session.frame, before)
+
+    def test_a_glance_never_shows_another_window(self):
+        session = self.make()
+        self.assertEqual(self.glance(session, obstruction=lambda area: "covered"), (None, False))
+        self.assertEqual(self.glance(session, covered=lambda: "covered"), (None, False))
+        answers = iter([None, "a window popped up"])
+        self.assertEqual(self.glance(session, obstruction=lambda area: next(answers)), (None, True))
+        self.assertEqual(self.glance(session, rgb=bytes(320 * 180 * 3)), (None, True))  # black proves nothing
+
+    def test_a_watcher_sees_the_input_but_not_the_pause_keys(self):
+        session = self.make(hold="pause_key", pause_key=("p",), pause_ms=20)
+        session.step([], settle_ms=0)
+        seen = []
+
+        class Watcher:
+            def begin(self, grab):
+                seen.append(grab)
+
+            def __call__(self, index, segment, at, left):
+                seen.append(segment.keys)
+                return True
+
+        self.events.clear()
+        result = session.step(timeline.parse([{"ms": 5000, "keys": ["w"]}]), settle_ms=0, watcher=Watcher())
+        self.assertEqual(seen, [session._glance, ("w",)])
+        self.assertIsNone(result.stopped)
+        self.assertEqual(result.state, "paused")
+        self.assertEqual(self.events[:8],
+                         ["idle", "focus", "p down", "p up", "w down", "w up", "p down", "p up"])
+
     def test_pauses_after_input_and_resumes_before_the_next(self):
         session = self.make(hold="pause_key", pause_key=("p",), pause_ms=20)
         result = session.step(timeline.parse([{"ms": 20, "keys": ["w"]}]), settle_ms=0)
@@ -1217,7 +1284,7 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(result["protocolVersion"], "2025-06-18")
         self.assertIsNone(self.server.handle({"jsonrpc": "2.0", "method": "notifications/initialized"}))
         names = [t["name"] for t in self.server.handle(request("tools/list"))["result"]["tools"]]
-        self.assertEqual(names, ["list_games", "start_game", "step", "repause", "try_pause", "look",
+        self.assertEqual(names, ["list_games", "start_game", "step", "look_around", "repause", "try_pause", "look",
                                  "end_session"])
 
     def test_protocol_errors(self):

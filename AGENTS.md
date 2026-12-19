@@ -12,10 +12,11 @@ Read [README.md](README.md), then [docs/STATUS.md](docs/STATUS.md).
   over Tailscale), `lock` (one player per PC), `session` (one game turn), `hold`
   (pause key / freeze / none), `trial` (finding a game's pause key), `process`
   (launch, freeze), `window`, `keyboard`, `capture`, `timeline`, `config`,
-  `win32` (all ctypes declarations), `result` (what a turn returns), `browser`
+  `win32` (all ctypes declarations), `watch` (pictures from during a step, the blocked check, look around),
+  `journal` (session records on disk), `result` (what a turn returns), `browser`
   (browser games), `proctree` (process tree and memory, Windows and Linux)
-- `tests/`: `test_unit.py`, `test_network.py`, `test_browser.py` and
-  `test_server.py` are safe (the first two skip off Windows); `test_live.py` plays `pausebox.py` with real
+- `tests/`: `test_unit.py`, `test_network.py`, `test_browser.py`,
+  `test_server.py` and `test_watch.py` are safe (the first two skip off Windows); `test_live.py` plays `pausebox.py` with real
   input (opt-in); `test_browser_live.py` plays `browserpage.html` headless,
   whenever Playwright is installed
 - `skills/joshua/SKILL.md`: Agent Skill for agents playing through Joshua

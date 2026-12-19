@@ -1,6 +1,6 @@
 # Status
 
-As of 2026-12-13. Experimental. Registered with Claude Code (user scope) as
+As of 2026-12-18. Experimental. Registered with Claude Code (user scope) as
 `joshua`, with a local `games.json` listing Daggerfall, Redguard and Fallout:
 New Vegas. The server connects and lists them; Claude Code has not played
 through that registration yet. Also registered with Codex, which has (below). An
@@ -12,6 +12,12 @@ has Playwright (the system Python does not).
 
 ## Verified
 
+- In headless Chromium only, 2026-12-18: the strip from during a step, ending a
+  step when blocked, `turn` and `look_around` (games with `degrees_per_100px`),
+  and session records. No agent has played with them, and the window-game side
+  (pictures taken by screen copy while real input plays) is covered only by unit
+  tests with Windows replaced. The blocked check was tuned and then checked on
+  recorded benchmark walks; see [ARCHITECTURE.md](ARCHITECTURE.md).
 - From another machine, 2026-12-04: Hermes Agent on a Linux laptop, over
   Tailscale, listed all 7 tools.
   - A run limited to Joshua's tools read text off a browser-game screenshot that
@@ -129,7 +135,10 @@ has Playwright (the system Python does not).
   lost track of which side they were on and ran out the budget. One run said the
   view was "stuck inside the wall"; the screenshot shows it was only backed against a
   blank lobby wall, not a rendering fault. The benchmark is far easier to read than New Vegas, so
-  the honest claims here do not show the false claims there are fixed.
+  the honest claims here do not show the false claims there are fixed. All ten
+  were played with the dividing wall's colours swapped (fixed 2026-12-18), so a
+  run that lost track of its side had been given misleading landmarks: do not
+  compare later results with these.
 - Meta models through Hermes: Hermes's meta-ai provider replaces images in tool
   results with text, so a Muse model playing through Hermes would not see
   Joshua's screenshots. Meta's Responses API does accept them (checked
@@ -288,8 +297,13 @@ has Playwright (the system Python does not).
 
 See [ROADMAP.md](ROADMAP.md) for the full 3-pillar plan and verification track.
 
-Benchmark next: test a skill line telling the agent to stop once the final screenshot proves
-the goal, run more than five a side, and try `bench-obstacle`. The Meta key used for Ember needs
+First, run `JOSHUA_LIVE=1` once the user agrees: the new pictures during a step have
+never been taken from a real window. Then measure `degrees_per_100px` in New Vegas
+(about 8.4 from earlier play) and offer it to the user for `games.json`.
+
+Benchmark next, all of it fresh since the colours were fixed: test a skill line telling the
+agent to stop once the final screenshot proves the goal, run more than five a side, and try
+`bench-obstacle` and `look=dark`. The Meta key used for Ember needs
 billing set up first (402 `billing_not_configured` since 2026-12-14).
 
 Run `JOSHUA_LIVE=1` (`pausebox.py`) and alternating-arm live doorway/game runs

@@ -78,6 +78,7 @@ class Player:
         self._keys = []
         self._buttons = []
         self.sent_any = False
+        self._ended = False  # by the watcher
 
     def _emit(self, *events):
         _send(*events)
@@ -121,28 +122,30 @@ class Player:
                 self._emit(mouse_event(api.MOUSE_BUTTON_FLAGS[button][0]))
                 self._buttons.append(button)
 
-    def play(self, segments):
+    def play(self, segments, watch=None):
         """Play the segments. Returns (milliseconds played, reason it stopped early or None).
 
+        watch, if given, is called as they play and may end them, which is not a reason (see watch.py).
         Everything held is released before returning, on every path.
         """
+        self._ended = False
         started = time.perf_counter()
         reason = None
         try:
-            for segment in segments:
+            for index, segment in enumerate(segments):
                 reason = self._guard()
                 if reason:
                     break
                 self._begin(segment)
-                reason = self._hold(segment)
-                if reason:
+                reason = self._hold(index, segment, watch)
+                if reason or self._ended:
                     break
         finally:
             played = round((time.perf_counter() - started) * 1000)
             self.release_all()
         return played, reason
 
-    def _hold(self, segment):
+    def _hold(self, index, segment, watch):
         begin = time.perf_counter()
         length = segment.ms / 1000
         sent_x = sent_y = 0
@@ -160,6 +163,11 @@ class Player:
                     sent_x, sent_y = want_x, want_y
             if progress >= 1.0:
                 return None
+            if watch:
+                at = (time.perf_counter() - begin) * 1000
+                if watch(index, segment, at, segment.ms - at):
+                    self._ended = True
+                    return None
             time.sleep(min(_SLICE, max(0.0, length - (time.perf_counter() - begin))))
 
 

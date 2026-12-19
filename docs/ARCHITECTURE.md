@@ -143,6 +143,30 @@ exclusively, since Windows would otherwise let a second program share it.
     `capture.rgb_visual_change` for browser games) and reports the noticeable
     change percentage.
 
+### During the input (`watch.py`)
+
+The server gives a step of 800 ms or more a `Watcher`. The player calls it as the
+segments play, and every 200 ms of input it takes a 320-pixel picture through the
+session, with the same covering checks as a screenshot; a failed one is ignored.
+These pictures never replace the session's screenshot, which `mouse_to` is
+relative to. Taking one needs about 20 ms of real time in a window game, so none
+is started that could outlast its segment.
+
+The same pictures make the strip and the blocked check. Comparing each with the
+one before is not enough: with the view bobbing as if walking, a player against
+a wall changed up to 7.3% of it, and one strafing through a dark room as little
+as 0.5%. But a blocked view keeps returning to pictures it has already shown, so
+the check is whether the last four each resemble one from the previous two
+seconds. It counts only within one walk (the same keys, no turning). Replayed
+over 96 recorded walks in the doorway benchmark, bright and dark, with the
+player's real position known, it missed no wall, noticed each within 1.8 s (2.2 s in a
+later live run in the dark), and ended no walk at normal speed; it did end one
+that scraped along a wall at a third of it.
+It has not been tried on a commercial game.
+
+`look_around` is an ordinary step whose turns cancel out exactly in pixels, with
+a picture taken in each rest between them.
+
 Screen copying is simple and works for windowed and borderless games. It cannot
 see exclusive fullscreen, which is why covered or hidden games yield no picture
 instead of someone else's pixels. Reasons given to the agent never name another

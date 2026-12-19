@@ -171,6 +171,7 @@ use. Set `JOSHUA_GAMES` to keep it elsewhere.
 | `window_title` | none | Text the window title must contain. |
 | `startup_ms` | `3000` | Time the game runs after its window appears, up to 120000. The server answers nothing else meanwhile. |
 | `max_width` | `1280` | Screenshots are scaled down to this width, from 160 to 7680. |
+| `degrees_per_100px` | none | [How far `mouse_move [100, 0]` turns the view](#turning-by-degrees), 0.1 to 360. |
 | `ignore_areas` | `[]` | Up to 16 areas left out of the pause check and of `try_pause`, each `[x_from, y_from, x_to, y_to]` in screenshot pixels, ends included, as `try_pause` reports them: a frame counter or performance overlay. If the window size or `max_width` changes, so do the coordinates. |
 | `notes` | `""` | Controls and goals, shown to the agent. |
 
@@ -374,6 +375,7 @@ python -m http.server 8000 --bind 127.0.0.1
 | `frame_ms` | `16` | Maximum game-time jump when larger than 16, up to 100. Larger jumps usually draw fewer frames, but a timer due more often fires only once per jump. Segment boundaries can require shorter jumps. |
 | `keep_profile` | `false` | Keep the browser profile, and so saves in local storage, between sessions. Kept in `%LOCALAPPDATA%\Joshua\profiles` (on Linux, `~/.config/joshua/profiles`). |
 | `memory_mb` | `2048` | The browser is stopped if its processes use more, 256 to 65536. |
+| `degrees_per_100px` | none | [How far `mouse_move [100, 0]` turns the view](#turning-by-degrees), 0.1 to 360. |
 | `notes` | `""` | Controls and goals, shown to the agent. |
 
 What to expect:
@@ -398,15 +400,17 @@ What to expect:
 | --- | --- |
 | `list_games` | The allowed games and their notes. |
 | `start_game` | Start or attach, hold still, return a screenshot. |
-| `step` | Let it run, play a list of timed segments, hold still, return a screenshot. |
+| `step` | Let it run, play a list of timed segments, hold still, return a screenshot. From 800 ms of input, also a strip of small pictures from during the step. |
+| `look_around` | Turn left, right and back, and return the views left, ahead and right as one image. Needs [`degrees_per_100px`](#turning-by-degrees). |
 | `repause` | Press the pause key once more, when a toggle is out of step. Window games only. |
 | `try_pause` | For a window game listed with `"hold": "none"`: [find its pause settings](#adding-a-game). |
 | `look` | The latest screenshot again. |
 | `end_session` | Let go (a frozen game is thawed, a paused one stays paused); optionally close a game this session started. |
 
 A segment is `{"ms": 300, "keys": ["up"], "buttons": ["left"], "mouse_to": [x, y],
-"mouse_move": [dx, dy]}`; only `ms` is required. `mouse_to` uses screenshot
-pixels, `mouse_move` is relative motion for camera control or a captured mouse.
+"mouse_move": [dx, dy], "turn": degrees}`; only `ms` is required. `mouse_to` uses screenshot
+pixels, `mouse_move` is relative motion for camera control or a captured mouse,
+and `turn` is the same [in degrees](#turning-by-degrees).
 Each `step` also reports how much of the picture changed noticeably since the
 previous screenshot when comparable, helping detect blocked movement or ignored
 menu presses. Key names include letters, digits, `up`, `enter` (or `return`),
@@ -415,6 +419,28 @@ menu presses. Key names include letters, digits, `up`, `enter` (or `return`),
 `src/joshua/timeline.py`. One step is at most 15 seconds and 60 segments.
 Combinations that leave or close the game are refused: Alt with Tab, Esc, Space
 or F4, Ctrl+Esc, and Ctrl+Alt+F12 (the user's abort).
+
+A step of 800 ms or more ends early when the player seems blocked: a movement key
+(WASD or arrows) is held, and for about a second the view shows nothing it has
+not shown in the last two. The agent is told, and can send
+`"stop_when_blocked": false` to keep pushing. Scenery that repeats exactly, such
+as a tiled wall passed slowly, could end a step that was getting somewhere.
+
+### Turning by degrees
+
+If you know how far `mouse_move [100, 0]` turns the view right, give the game
+`"degrees_per_100px"`, and the agent gets `turn` and `look_around`. To measure
+it, count how many of them make a full turn, and divide 360 by that. It changes
+with the game's mouse sensitivity, and games with mouse acceleration have no
+single value.
+
+### Session records
+
+Every session is recorded in its own folder in `sessions/`, beside `games.json`:
+`log.jsonl` has a line for each tool call with its arguments, the reply and the
+time, and the pictures the agent got are beside it. They stay on the PC that runs
+the game. Beyond 1 GB in all, the oldest are deleted. Set `JOSHUA_LOG` to another
+folder, or to `off` to record nothing.
 
 [`skills/joshua/SKILL.md`](skills/joshua/SKILL.md) is an Agent Skill for the
 playing agent: a look, act, check loop and what to do about pause menus,

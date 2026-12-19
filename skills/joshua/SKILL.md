@@ -1,6 +1,6 @@
 ---
 name: joshua
-description: How to play a game through the Joshua MCP server (start_game, step, repause, look, end_session) without getting lost, fighting the pause, misjudging turns, or claiming unfinished goals. Use whenever you play, or are about to play, a game with Joshua's tools.
+description: How to play a game through the Joshua MCP server (start_game, step, look_around, repause, look, end_session) without getting lost, fighting the pause, misjudging turns, or claiming unfinished goals. Use whenever you play, or are about to play, a game with Joshua's tools.
 ---
 
 # Playing a game with Joshua
@@ -38,6 +38,11 @@ override this skill wherever they disagree.
      pushing forward, back up or turn wide (`>= 45°`), and never shuffle
      slightly left/right into the same surface more than twice.
 
+4. **Use the middle of the step.** Steps of 800 ms or more add a strip of small
+   pictures from along the way: check it for doorways and turnings you passed. If
+   the step says you are probably blocked, do not repeat it: back up and turn.
+   Set `stop_when_blocked: false` only if you were still getting somewhere.
+
 ## 3D & scrolling camera thresholds
 
 - **Doorways and corners:** In first-person and close views, doorframes, corners,
@@ -45,7 +50,11 @@ override this skill wherever they disagree.
   the space beyond fills the whole viewport while you are still short of or
   standing inside the opening. Walk **1-2 extra steps past** where the frame
   leaves view before stopping or turning.
-- **Turning:** Small turns look big in one frame. Use the turn calibration in the
+- **Looking around:** If `start_game` says turning is measured, use `look_around`
+  when you enter a place or lose your bearings, instead of several turning steps,
+  and `turn` (degrees, right positive) instead of `mouse_move`. Not in danger: the
+  game runs for about 2 s.
+- **Turning:** Small turns look big in one frame. Otherwise use the turn calibration in the
   game's notes and verify against a compass or fixed landmark; if the notes give
   none, measure one by repeating the same `mouse_move` (e.g. `[100, 0]`) until a
   landmark returns (`360° / count`).

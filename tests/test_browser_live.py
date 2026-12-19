@@ -4,6 +4,7 @@ Runs only where Playwright and its Chromium are installed (see README.md). It is
 takes neither the screen nor the keyboard.
 """
 
+import base64
 import functools
 import http.server
 import json
@@ -11,9 +12,11 @@ import os
 import threading
 import time
 import unittest
+from unittest import mock
 
 import support
 from joshua import browser, config, proctree, timeline
+from joshua.server import Server
 
 
 def playwright_missing():
@@ -196,6 +199,75 @@ class BenchmarkBrowserTests(unittest.TestCase):
 
     def step(self, session, *raw, settle_ms=0):
         return session.step(timeline.parse(list(raw)), settle_ms)
+
+    def serve(self, query="?scenario=doorway"):
+        """The benchmark played through the server's own tools, as an agent would."""
+        origin = f"http://127.0.0.1:{self.httpd.server_address[1]}"
+        game = config.BrowserGame(name="bench", url=f"{origin}/doorway.html{query}", origins=(origin,),
+                                  degrees_per_100px=9)
+        server = Server(lock=mock.Mock())
+        self.addCleanup(server.shutdown)
+        patcher = mock.patch.object(config, "load", lambda: {"bench": game})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+        def call(tool, **arguments):
+            reply = server.handle({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                                   "params": {"name": tool, "arguments": arguments}})["result"]
+            text = " ".join(part["text"] for part in reply["content"] if part["type"] == "text")
+            self.assertFalse(reply["isError"], text)
+            return text, [base64.b64decode(p["data"]) for p in reply["content"] if p["type"] == "image"]
+
+        call("start_game", game="bench")
+        call("step", segments=[{"ms": 100, "buttons": ["left"], "mouse_to": [640, 360]}])
+        return server, call
+
+    def test_each_side_of_the_dividing_wall_has_its_rooms_colour(self):
+        session, _ = self.start_bench("?scenario=doorway")  # in the lobby, facing south-west
+        self.step(session, {"ms": 100, "buttons": ["left"], "mouse_to": [640, 360]})
+
+        def wall():
+            width, height, rgb = session._thumb
+            at = (round(height * 0.5 - 6) * width + width // 2) * 3  # above the crosshair and the mid band
+            return rgb[at:at + 3]
+
+        self.step(session, {"ms": 400, "mouse_move": [1500, 0]})  # north, at the wall beside the doorway
+        red, _, blue = wall()
+        self.assertGreater(blue, red, "the lobby's side should be blue")
+        self.step(session, {"ms": 400, "mouse_move": [237, 0]}, {"ms": 2300, "keys": ["w"]})
+        self.step(session, {"ms": 400, "mouse_move": [1300, 0]})  # in the bay, facing south beside the doorway
+        self.assertEqual(self.state(session)["room"], "target")
+        red, _, blue = wall()
+        self.assertGreater(red, blue, "the bay's side should be amber")
+
+    def test_a_step_into_a_wall_ends_early_and_shows_its_middle(self):
+        server, call = self.serve()
+        said, images = call("step", segments=[{"ms": 400, "turn": 135}, {"ms": 10000, "keys": ["w"]}])
+        self.assertIn("Joshua ended the input there, 10400 ms", said)
+        self.assertEqual(len(images), 2)
+        state = self.state(server.session)
+        self.assertLess(state["wall_bumps"], 75)  # frames spent against it: about a second
+        self.assertAlmostEqual(state["z"], 5.85, delta=0.1)  # up against the dividing wall
+
+    def test_a_wall_is_noticed_in_a_dark_room_while_the_view_bobs(self):
+        server, call = self.serve("?scenario=doorway&look=dark")
+        said, _ = call("step", segments=[{"ms": 400, "turn": 135}, {"ms": 10000, "keys": ["w"]}])
+        self.assertIn("Joshua ended the input there", said)
+        self.assertLess(self.state(server.session)["wall_bumps"], 150)
+
+    def test_a_walk_along_a_dark_wall_is_left_alone(self):
+        server, call = self.serve("?scenario=doorway&look=dark")
+        said, _ = call("step", segments=[{"ms": 400, "turn": 45}, {"ms": 1800, "keys": ["s"]}])
+        self.assertIn("Input played for 2200 ms", said)
+
+    def test_look_around_returns_three_views_and_the_same_picture_ahead(self):
+        server, call = self.serve()
+        before = server.session.frame.png
+        said, images = call("look_around")
+        self.assertIn("straight ahead", said)
+        self.assertNotIn("look the same", said)
+        self.assertEqual(browser.png_size(images[0]), (3 * 426 + 8, 240))
+        self.assertEqual(server.session.frame.png, before)
 
     def test_doorway_benchmark_blind_hides_joshua_state_and_scores_navigation(self):
         blind, blind_start = self.start_bench("?scenario=doorway")

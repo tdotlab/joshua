@@ -44,6 +44,7 @@ class Game:
     window_title: str | None = None
     startup_ms: int = 3000
     max_width: int = 1280
+    degrees_per_100px: float | None = None  # how far mouse_move [100, 0] turns the view, if measured
     notes: str = ""
     kind: str = "window"
 
@@ -59,14 +60,17 @@ class BrowserGame:
     frame_ms: int = 16           # game time between frames
     keep_profile: bool = False   # keep local storage (saves) between sessions
     memory_mb: int = 2048        # the browser is stopped if it uses more
+    degrees_per_100px: float | None = None
     notes: str = ""
     kind: str = "browser"
     hold: str = "clock"          # always: nothing in the page runs between steps
     launch: bool = True
 
 
-BROWSER_SETTINGS = ("kind", "url", "origins", "viewport", "frame_ms", "keep_profile", "memory_mb", "notes")
+BROWSER_SETTINGS = ("kind", "url", "origins", "viewport", "frame_ms", "keep_profile", "memory_mb",
+                    "degrees_per_100px", "notes")
 MIN_FRAME_MS, MAX_FRAME_MS = 16, 100
+MIN_DEGREES, MAX_DEGREES = 0.1, 360
 MIN_MEMORY_MB, MAX_MEMORY_MB = 256, 65536
 MIN_VIEWPORT, MAX_VIEWPORT = (160, 120), (3840, 2160)
 
@@ -169,6 +173,16 @@ def _ignore_areas(entry, name):
     return tuple(boxes)
 
 
+def _degrees(entry, name):
+    value = _expect(entry, "degrees_per_100px", (int, float), None, name)
+    if value is None:
+        return None
+    if isinstance(value, bool) or not MIN_DEGREES <= value <= MAX_DEGREES:
+        raise JoshuaError(f"games.json: {name}.degrees_per_100px must be a number from {MIN_DEGREES} to"
+                          f" {MAX_DEGREES}: how many degrees mouse_move [100, 0] turns the view right")
+    return float(value)
+
+
 def _steam_appid(entry, launch, name):
     appid = _expect(entry, "steam_appid", int, None, name)
     if appid is None:
@@ -218,6 +232,7 @@ def _browser_game(entry, name):
         raise JoshuaError(f"games.json: {name}.memory_mb must be from {MIN_MEMORY_MB} to {MAX_MEMORY_MB}")
     return BrowserGame(name=name, url=url, origins=tuple(allowed), viewport=tuple(viewport), frame_ms=frame_ms,
                        keep_profile=_expect(entry, "keep_profile", bool, False, name), memory_mb=memory_mb,
+                       degrees_per_100px=_degrees(entry, name),
                        notes=_expect(entry, "notes", str, "", name))
 
 
@@ -273,6 +288,7 @@ def load(path=None):
             **holding, launch=launch, steam_appid=_steam_appid(entry, launch, name),
             window_title=_expect(entry, "window_title", str, None, name),
             startup_ms=startup_ms, max_width=max_width, ignore_areas=_ignore_areas(entry, name),
+            degrees_per_100px=_degrees(entry, name),
             notes=_expect(entry, "notes", str, "", name),
         )
     return games

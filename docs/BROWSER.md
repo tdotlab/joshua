@@ -135,7 +135,8 @@ every time. Not covered: a game that checks `event.isTrusted`, or that reads
 
 - CSS animations and transitions: paused between steps through CDP
   (`Animation.setPlaybackRate` 0, measured), but during a step they run on wall
-  time, which is longer than game time. Seeking them by the step's game time
+  time, which is longer than game time (they are stopped while a picture is taken
+  mid-step). Seeking them by the step's game time
   (`Animation.seekAnimations`) could fix this; untested.
 - Audio: Chromium runs muted. `AudioContext.currentTime` follows the real
   clock, so a game that times itself by audio would drift. Expected, untested.

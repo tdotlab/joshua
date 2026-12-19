@@ -67,6 +67,10 @@ _ALT = {"alt", "rightalt"}
 _CTRL = {"ctrl", "rightctrl"}
 _FORBIDDEN = ((_ALT, {"tab"}), (_ALT, {"esc"}), (_CTRL, {"esc"}), (_ALT, {"space"}))
 BUTTONS = ("left", "right", "middle")
+MAX_TURN = 360
+UNCALIBRATED = ("turning by degrees needs this game's degrees_per_100px in games.json. Use mouse_move instead: measure"
+                " how far [100, 0] turns the view, against a compass or by counting them in a full turn, and tell"
+                " the user the number so they can add it.")
 
 
 @dataclass(frozen=True)
@@ -118,7 +122,26 @@ def chord(value, field):
     return keys
 
 
-def parse(raw):
+def pixels(degrees, degrees_per_100px):
+    """The relative mouse motion that turns the view this far; right is positive."""
+    return round(degrees * 100 / degrees_per_100px)
+
+
+def _turn(item, index, degrees_per_100px):
+    """A segment's mouse_move, worked out from its turn if it has one."""
+    turn = item.get("turn")
+    if turn is None:
+        return _pair(item.get("mouse_move"), "mouse_move", index)
+    if not isinstance(turn, (int, float)) or isinstance(turn, bool) or not -MAX_TURN <= turn <= MAX_TURN:
+        raise JoshuaError(f"segment {index}: turn must be degrees from -{MAX_TURN} (left) to {MAX_TURN} (right)")
+    if item.get("mouse_move") is not None:
+        raise JoshuaError(f"segment {index}: use turn or mouse_move, not both")
+    if not degrees_per_100px:
+        raise JoshuaError(f"segment {index}: {UNCALIBRATED}")
+    return (pixels(turn, degrees_per_100px), 0)
+
+
+def parse(raw, degrees_per_100px=None):
     """Validate the agent's segments before anything touches the keyboard."""
     if not isinstance(raw, list) or not raw:
         raise JoshuaError("segments must be a non-empty list")
@@ -129,7 +152,7 @@ def parse(raw):
     for index, item in enumerate(raw):
         if not isinstance(item, dict):
             raise JoshuaError(f"segment {index} must be an object")
-        extra = set(item) - {"ms", "keys", "buttons", "mouse_to", "mouse_move"}
+        extra = set(item) - {"ms", "keys", "buttons", "mouse_to", "mouse_move", "turn"}
         if extra:
             raise JoshuaError(f"segment {index}: unknown fields {sorted(extra)}")
         ms = item.get("ms")
@@ -147,7 +170,7 @@ def parse(raw):
             ms=ms, keys=keys,
             buttons=_names(item.get("buttons"), BUTTONS, "buttons", index),
             mouse_to=_pair(item.get("mouse_to"), "mouse_to", index),
-            mouse_move=_pair(item.get("mouse_move"), "mouse_move", index),
+            mouse_move=_turn(item, index, degrees_per_100px),
         ))
         total += ms
     if total > MAX_TOTAL_MS:

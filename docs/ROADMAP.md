@@ -48,6 +48,9 @@ models—across 2D, 3D, menu-heavy, real-time, turn-based, and browser games.
     walk slightly past first-person doorway/corner thresholds, and verify
     landmarks before claiming completion.
 
+- Seeing and stopping mid-step, `turn`, `look_around` and session records (2026-12-18;
+  window games still need a live run): see [STATUS.md](STATUS.md).
+
 ### Optional Future Ideas (Hold Until Needed)
 - **Optional visual scaffolding (opt-in only):** Subtle center crosshair or
   pixel-ruler ticks if a game without a HUD crosshair struggles with `mouse_to`
@@ -88,7 +91,7 @@ models—across 2D, 3D, menu-heavy, real-time, turn-based, and browser games.
      [`benchmarks/serve_benchmark.py`](../benchmarks/serve_benchmark.py),
      [`benchmarks/README.md`](../benchmarks/README.md)) covering `doorway`,
      `obstacle`, and `menu` scenarios with `0 / 1 / 2` geometry grading and
-     auto-telemetry at `/grade`.
+     auto-telemetry at `/grade`, and a `look=dark` variant of each.
    - Next: let an MCP agent (e.g. Muse over Tailscale) play `bench-doorway`,
      `bench-obstacle`, and `bench-menu` end-to-end through `BrowserSession`.
 2. **Option B — Live Window & Alternating-Arm Real-Game Runs (requires desktop

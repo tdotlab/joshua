@@ -3,3 +3,4 @@ games.json
 __pycache__/
 .venv/
 benchmarks/.last_run.json
+sessions/

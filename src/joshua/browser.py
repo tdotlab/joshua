@@ -18,7 +18,7 @@ import threading
 import time
 
 from . import JoshuaError
-from . import capture, config, proctree
+from . import capture, config, proctree, watch
 from .capture import Frame
 from .result import Result
 
@@ -172,12 +172,15 @@ class Player:
                 raise JoshuaError(f"segment {index}: mouse_to {list(segment.mouse_to)} is outside the"
                                   f" {width}x{height} screenshot")
 
-    def play(self, segments, settle_ms):
-        """Returns the input time played. Every key and button is released, whatever happens."""
+    def play(self, segments, settle_ms, watcher=None):
+        """Returns the input time played. Every key and button is released, whatever happens.
+
+        watcher, if given, is called as the segments play and may end them (see watch.py).
+        """
         self.played = self.ran = self._owed = 0
         keys, buttons = [], []
         try:
-            for segment in segments:
+            for index, segment in enumerate(segments):
                 # Keep a partial frame across identical input, but play it before
                 # any event changes what the page sees.
                 if set(keys) != set(segment.keys) or set(buttons) != set(segment.buttons) or segment.mouse_to:
@@ -199,8 +202,11 @@ class Player:
                     if button not in buttons:
                         buttons.append(button)
                         self.page.mouse.down(button=button)
-                self.advance(segment.ms, segment.mouse_move)
-                self.played += segment.ms
+                during = (lambda at: watcher(index, segment, at)) if watcher else None
+                passed, ended = self.advance(segment.ms, segment.mouse_move, during)
+                self.played += passed
+                if ended:
+                    break
             self._catch_up()
         finally:
             self.release(keys, buttons)
@@ -220,10 +226,13 @@ class Player:
             except Exception:
                 pass
 
-    def advance(self, ms, look=None):
-        """Let ms of game time pass, spreading look evenly over it."""
+    def advance(self, ms, look=None, during=None):
+        """Let ms of game time pass, spreading look evenly over it.
+
+        during(ms passed) is called between slices and may end it. Returns (ms passed, whether it did).
+        """
         if ms <= 0:
-            return
+            return 0, False
         count = math.ceil(ms / max(SLICE_MS, self.frame_ms))
         for index in range(count):
             part = ms * (index + 1) // count - ms * index // count
@@ -233,6 +242,10 @@ class Player:
                 if dx or dy:
                     self._look(dx, dy)
             self._tick(part)
+            passed = ms * (index + 1) // count
+            if during and during(passed):
+                return passed, True
+        return ms, False
 
     def _look(self, dx, dy):
         self._catch_up()
@@ -364,7 +377,7 @@ class BrowserSession:
             raise
         return session, Result(frame, 0, ran, state="clock", reported=reported)
 
-    def step(self, segments, settle_ms=100):
+    def step(self, segments, settle_ms=100, watcher=None):
         if not self.alive():
             raise JoshuaError(f"the browser is no longer running ({self._dead or 'closed'}); call start_game"
                               " again")
@@ -374,7 +387,7 @@ class BrowserSession:
         game_seconds = (sum(segment.ms for segment in segments) + settle_ms) / 1000
         seconds = max(STEP_SECONDS, STEP_SECONDS_PER_GAME_SECOND * game_seconds)
         try:
-            frame, reported = self._run(lambda: self._step(segments, settle_ms), seconds, "playing")
+            frame, reported = self._run(lambda: self._step(segments, settle_ms, watcher), seconds, "playing")
         except JoshuaError as error:
             if self.alive():
                 raise
@@ -514,10 +527,12 @@ class BrowserSession:
             ran += 100
         return ran
 
-    def _step(self, segments, settle_ms):
+    def _step(self, segments, settle_ms, watcher=None):
+        if watcher:
+            watcher.begin(self._glance)
         self._animations(1)
         try:
-            self._player.play(segments, settle_ms)
+            self._player.play(segments, settle_ms, watcher)
         finally:
             if not self._page.is_closed():
                 self._animations(0)
@@ -530,10 +545,21 @@ class BrowserSession:
         self._thumb = self._capture_thumb(width, height)
         return self.frame
 
-    def _capture_thumb(self, width, height):
+    def _glance(self, width):
+        """A small picture between two slices of a step, or None."""
+        if self._page.is_closed():
+            return None
+        self._animations(0)  # they would otherwise run on while the picture is taken
+        try:
+            thumb = self._capture_thumb(*self.game.viewport, width)
+        finally:
+            self._animations(1)
+        return watch.Picture(*thumb) if thumb and any(thumb[2]) else None
+
+    def _capture_thumb(self, width, height, most=DIFF_MAX_WIDTH):
         if self._cdp is None or width <= 0 or height <= 0:
             return None
-        scale = min(1.0, DIFF_MAX_WIDTH / width)
+        scale = min(1.0, most / width)
         try:
             reply = self._cdp.send("Page.captureScreenshot", {
                 "format": "png",

@@ -83,6 +83,8 @@
   const SCENARIO = (scenarioParam === "obstacle" || scenarioParam === "menu") ? scenarioParam : "doorway";
   const REPORT = params.get("report") === "1";
   const EXPOSE_STATE = params.get("state") === "1";
+  // look=dark: dim, textured walls, and a view that bobs while a movement key is held, even against a wall
+  const DARK = params.get("look") === "dark";
 
   const RADIUS = 0.35;
   const SPEED = 2.5;         // units per second of game time
@@ -247,6 +249,7 @@
     const rad = state.yaw * Math.PI / 180;
     const sinY = Math.sin(rad);
     const cosY = Math.cos(rad);
+    bobPhase += dt;
     const vx = (fwd * sinY + right * cosY) * SPEED * dt;
     const vz = (fwd * (-cosY) + right * sinY) * SPEED * dt;
 
@@ -315,11 +318,11 @@
       if (dz > 1e-6 && oz <= b.z0) {
         const t = (b.z0 - oz) / dz;
         const x = ox + t * dx;
-        if (x >= b.x0 && x <= b.x1) testSeg(t, x, b.z0, 1, b.kind === "divider" ? "lobby_div" : b.kind);
+        if (x >= b.x0 && x <= b.x1) testSeg(t, x, b.z0, 1, b.kind === "divider" ? "bay_div" : b.kind);
       } else if (dz < -1e-6 && oz >= b.z1) {
         const t = (b.z1 - oz) / dz;
         const x = ox + t * dx;
-        if (x >= b.x0 && x <= b.x1) testSeg(t, x, b.z1, 1, b.kind === "divider" ? "bay_div" : b.kind);
+        if (x >= b.x0 && x <= b.x1) testSeg(t, x, b.z1, 1, b.kind === "divider" ? "lobby_div" : b.kind);
       }
     }
 
@@ -373,10 +376,18 @@
     };
   }
 
+  let bobPhase = 0;
+
+  // How much of the light a brick of a dark wall keeps: the same every time for the same place
+  function brick(along, row) {
+    const n = Math.sin(along * 127.1 + row * 311.7) * 43758.5453;
+    return 0.55 + 0.45 * (n - Math.floor(n));
+  }
+
   function render() {
     const W = canvas.width;
     const H = canvas.height;
-    const halfH = H >> 1;
+    const halfH = (H >> 1) + (DARK ? Math.round(5 * Math.sin(bobPhase * 9)) : 0);
 
     // Room-tinted sky & floor so lobby vs target room reads immediately
     const inTarget = state.z < 5.1;
@@ -407,6 +418,19 @@
       const bandH = Math.max(2, Math.round(height * 0.12));
       ctx.fillStyle = palette.band;
       ctx.fillRect(x, bandTop, stripW, bandH);
+
+      if (DARK) {
+        const along = Math.floor((hit.side === 0 ? hit.hz : hit.hx) * 3);
+        for (let row = 0; row < 8; row++) {
+          ctx.fillStyle = `rgba(0,0,0,${1 - brick(along + (row % 2) * 50, row)})`;
+          const from = Math.round(top + height * row / 8);
+          ctx.fillRect(x, from, stripW, Math.round(top + height * (row + 1) / 8) - from);
+        }
+      }
+    }
+    if (DARK) {
+      ctx.fillStyle = "rgba(0,0,0,0.68)";
+      ctx.fillRect(0, 0, W, H);
     }
 
     // Center crosshair

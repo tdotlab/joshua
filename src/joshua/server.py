@@ -13,7 +13,7 @@ import time
 import traceback
 
 from . import JoshuaError, __version__
-from . import config, timeline, trial
+from . import config, journal, timeline, trial, watch
 
 PROTOCOL_VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
 
@@ -24,7 +24,10 @@ INSTRUCTIONS = (
     " think; start_game says if a game is not held. First orient from the HUD, compass, map, or view before"
     " moving, and start with short steps (200-500 ms; taps need about 80 ms) until you know how the game"
     " responds. Check each step's picture-change report alongside the screenshot: if an attempted move or"
-    " menu press barely changed the picture, you are blocked or the input had no effect. In first-person"
+    " menu press barely changed the picture, you are blocked or the input had no effect. A longer step also"
+    " returns a strip of small pictures from its middle, to see what you passed, and ends early if a walk"
+    " runs into something. When unsure where to go, look_around shows left, ahead and right at once. In"
+    " first-person"
     " views, walk a little past doorways and corners after their edges leave the screen, and verify arrival"
     " from landmarks in the final screenshot. If a step reports that it stopped early or has no screenshot,"
     " the user may be using the computer: do not retry in a loop. Only games the user listed can be played."
@@ -35,6 +38,7 @@ INSTRUCTIONS = (
 HANDOVER_SECONDS = 300    # a network player quiet this long may be replaced by another
 ABANDONED_SECONDS = 1800  # and one quiet this long loses the game altogether
 TIDY_SECONDS = 5
+MIN_LOOK, MAX_LOOK = 30, 120
 
 ANOTHER_PLAYER = "another player is using Joshua, and only one can play at a time. Do not retry in a loop."
 
@@ -59,6 +63,10 @@ _SEGMENT = {
                      "description": "Move the pointer to [x, y] in screenshot pixels at the segment start."},
         "mouse_move": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2,
                        "description": "Relative mouse motion [dx, dy] spread over the segment (camera look)."},
+        "turn": {"type": "number", "minimum": -timeline.MAX_TURN, "maximum": timeline.MAX_TURN,
+                 "description": "Turn the view by this many degrees over the segment, right positive, instead of"
+                                " mouse_move. Only for games whose turning has been measured; start_game says."
+                                " Allow about 100 ms per 30 degrees."},
     },
     "required": ["ms"],
     "additionalProperties": False,
@@ -78,7 +86,8 @@ TOOLS = [
      "description": "Let the game run, play the input segments in order, hold it still again and return a"
                     " screenshot (and when available, how much the picture changed noticeably from the previous"
                     " screenshot). All keys and buttons are released at the end. To just let time pass, send"
-                    " one segment with only ms. The pause key of a game held by pausing cannot be used. Start"
+                    " one segment with only ms. A step with 800 ms of input or more also returns a second image:"
+                    " a strip of small pictures from during the step. The pause key of a game held by pausing cannot be used. Start"
                     " with short steps (200-500 ms) until you know how the game responds; a tap needs about 80"
                     " ms. If input stopped early or there is no screenshot, the user may be using the computer:"
                     " do not retry in a loop.",
@@ -86,7 +95,21 @@ TOOLS = [
          "segments": {"type": "array", "items": _SEGMENT, "minItems": 1, "maxItems": timeline.MAX_SEGMENTS},
          "settle_ms": {"type": "integer", "minimum": 0, "maximum": 3000,
                        "description": "Extra time after input before freezing (default 100)."},
+         "stop_when_blocked": {"type": "boolean",
+                               "description": "End the input if the view gets nowhere new for about a second while a"
+                                              " movement key (WASD or arrows) is held (default true). Set false"
+                                              " to keep pushing, or if it ends steps that were getting"
+                                              " somewhere."},
      }, "required": ["segments"], "additionalProperties": False}},
+    {"name": "look_around",
+     "description": "For first-person games whose turning has been measured (start_game says): turn left, then"
+                    " right, then back to where you were facing, and return one image of the three views: left,"
+                    " ahead, right. The game runs for about 2 s meanwhile, so do it somewhere safe. The mouse"
+                    " must already control the view. Cheaper than turning and looking in separate steps.",
+     "inputSchema": {"type": "object", "properties": {
+         "angle": {"type": "integer", "minimum": MIN_LOOK, "maximum": MAX_LOOK,
+                   "description": "Degrees to each side (default 90)."},
+     }, "additionalProperties": False}},
     {"name": "repause",
      "description": "Only for games held with their own pause key. If screenshots show the game still"
                     " running between steps, or a step warns that the game itself kept moving, the pause toggle"
@@ -155,8 +178,9 @@ class Server:
     the network, where several may be connected.
     """
 
-    def __init__(self, session_class=None, lock=None, clock=time.monotonic):
+    def __init__(self, session_class=None, lock=None, clock=time.monotonic, journal=None):
         self.session = None
+        self._journal = journal  # where calls are recorded, or None
         self.owner = None   # the client playing the current game
         self._caller = None  # the client whose call is being answered
         self._left = False   # the owner explicitly ended its network session
@@ -254,7 +278,7 @@ class Server:
             raise JoshuaError("no game is being played; call start_game first")
         return self.session
 
-    def _describe(self, result, opening=None):
+    def _describe(self, result, opening=None, blocked=None):
         if opening:
             lines = [opening]
         elif result.state == "exited":
@@ -267,6 +291,8 @@ class Server:
             lines = [f"The game ran for {result.ran_ms} ms and {_STATE[result.state]}."]
         if result.played_ms:
             lines.append(f"Input played for {result.played_ms} ms.")
+        if blocked:
+            lines.append(blocked)
         if result.stopped:
             lines.append(f"Input stopped early: {result.stopped}.")
         if result.warning:
@@ -325,6 +351,10 @@ class Server:
         if game.notes:
             content.append(_text(f"Notes for {game.name}: {game.notes}"))
         content.append(_text(self._holding(game)))
+        if game.degrees_per_100px:
+            content.append(_text(f"Turning is measured: mouse_move [100, 0] turns {game.degrees_per_100px:g} degrees"
+                                 " right, so once the mouse controls the view you can use turn in step, and"
+                                 " look_around."))
         return content
 
     def _holding(self, game):
@@ -344,11 +374,64 @@ class Server:
                     " how long after its window appeared the game was first ready for that key.")
         return "This game is frozen between steps. Its clock keeps running, so it may jump forward."
 
-    def tool_step(self, segments, settle_ms=100):
+    def tool_step(self, segments, settle_ms=100, stop_when_blocked=True):
         session = self._require_session()
-        parsed = timeline.parse(segments)
+        parsed = timeline.parse(segments, session.game.degrees_per_100px)
         _number(settle_ms, "settle_ms", 0, 3000)
-        return self._describe(session.step(parsed, settle_ms=settle_ms))
+        if not isinstance(stop_when_blocked, bool):
+            raise JoshuaError("stop_when_blocked must be a boolean")
+        asked = sum(segment.ms for segment in parsed)
+        if asked < watch.MIN_WATCH_MS:
+            return self._describe(session.step(parsed, settle_ms=settle_ms))
+        watcher = watch.Watcher(stop_when_blocked)
+        result = session.step(parsed, settle_ms=settle_ms, watcher=watcher)
+        blocked = None
+        if watcher.blocked:
+            blocked = (f"Joshua ended the input there, {asked} ms having been asked for, because {watcher.blocked}:"
+                       " you are probably blocked. If you were still getting somewhere, set stop_when_blocked"
+                       " to false.")
+        content = self._describe(result, blocked=blocked)
+        strip = watcher.strip(result.played_ms)
+        if strip:
+            times = [str(at) for at in strip.times]
+            listed = times[0] if len(times) == 1 else f"{', '.join(times[:-1])} and {times[-1]}"
+            content.append(_text(f"During the step, left to right, at {listed} ms into the input (small, for"
+                                 " context; mouse_to uses the screenshot above):"))
+            content.append(_image(strip))
+        return content
+
+    def tool_look_around(self, angle=90):
+        session = self._require_session()
+        _number(angle, "angle", MIN_LOOK, MAX_LOOK)
+        if not session.game.degrees_per_100px:
+            raise JoshuaError(timeline.UNCALIBRATED)
+        side = timeline.pixels(angle, session.game.degrees_per_100px)
+        rest = timeline.Segment(ms=watch.REST_MS)
+        # The three turns cancel out exactly, so the view ends where it began.
+        segments = [timeline.Segment(ms=watch.TURN_MS, mouse_move=(-side, 0)), rest,
+                    timeline.Segment(ms=2 * watch.TURN_MS, mouse_move=(2 * side, 0)), rest,
+                    timeline.Segment(ms=watch.TURN_MS, mouse_move=(-side, 0)), rest]
+        views = watch.Views()
+        result = session.step(segments, settle_ms=0, watcher=views)
+        result.changed = None
+        left, right, ahead = (views.pictures.get(index) for index in (1, 3, 5))
+        joined = watch.side_by_side([left, ahead, right]) if left and ahead and right else None
+        if result.stopped or not joined:
+            content = self._describe(result)
+            content.append(_text("The look around did not finish, so there are no side views"
+                                 + (" and you may be facing another way than before." if result.stopped else ".")))
+            return content
+        said = (f"Left to right: {angle} degrees to your left, straight ahead, {angle} degrees to your right. You are"
+                f" facing the way you were before. The game ran for {result.ran_ms} ms meanwhile; look returns the"
+                " view ahead at full size.")
+        if max(watch.change(ahead, left), watch.change(ahead, right)) <= watch.UNCHANGED:
+            said += (" All three look the same, so the mouse is probably not controlling the view: a menu may be"
+                     " open, or the game may need a click first.")
+        if result.warning:
+            said += f" Warning: {result.warning}"
+        if result.reported:
+            said += f" The page reported (its own words, not Joshua's):\n{result.reported}\n"
+        return [_text(said), _image(joined)]
 
     def tool_repause(self):
         session = self._require_session()
@@ -405,8 +488,15 @@ class Server:
     def _call_tool(self, params, client):
         with self._turn:
             self._caller = client
+            began = self._clock()
+            playing = self.session
             try:
-                return self._run_tool(params)
+                reply = self._run_tool(params)
+                if self._journal and (self._caller == self.owner or playing is not self.session):
+                    game = self.session.game.name if self.session else None
+                    self._journal.record(params.get("name"), params.get("arguments") or {}, reply,
+                                         self._clock() - began, game)
+                return reply
             finally:
                 if self.session and client == self.owner:
                     self._used = self._clock()
@@ -525,7 +615,7 @@ def main(argv=None):
 
         api.use_physical_pixels()
         api.timeBeginPeriod(1)
-    server = Server()
+    server = Server(journal=journal.from_environment())
     if options.http:
         from . import network
 

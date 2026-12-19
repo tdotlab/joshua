@@ -1,9 +1,10 @@
 """One game being played: held still between steps, running only while input plays."""
 
+import math
 import time
 
 from . import JoshuaError
-from . import capture, hold, keyboard, process, timeline, trial, window
+from . import capture, hold, keyboard, process, timeline, trial, watch, window
 from . import win32 as api
 from .result import Result
 
@@ -208,8 +209,11 @@ class Session:
             time.sleep(self.game.pause_ms / 1000)
         return pressed, problem
 
-    def step(self, segments, settle_ms=100):
-        """Let the game run, play the segments, hold it still again and photograph it."""
+    def step(self, segments, settle_ms=100, watcher=None):
+        """Let the game run, play the segments, hold it still again and photograph it.
+
+        watcher, from watch.py, sees small pictures of the game as the segments play.
+        """
         if not self.process.alive():
             raise JoshuaError("the game is no longer running")
         self.hold.check(segments)
@@ -217,12 +221,14 @@ class Session:
         self.hwnd = window.find(self.process.pid, self.game.window_title) or self.hwnd
         self._wait_until_idle()
         played, stopped, hidden, frame = 0, None, None, None
+        if watcher:
+            watcher.begin(self._glance)
         self.hold.wake()
         try:
             self._focus()
             stopped = self.hold.resume(self._tap)
             if segments and not stopped:
-                played, stopped = self._player().play(segments)
+                played, stopped = self._player().play(segments, watcher)
             # Let the game notice the releases and draw the result.
             time.sleep(settle_ms / 1000)
             if self.process.alive() and window.is_foreground(self.process.pid):
@@ -345,6 +351,22 @@ class Session:
             if problem:
                 return None, problem
         return self._photograph()
+
+    def _glance(self, width):
+        """A small picture while the game runs, with the same checks as _look_while_running, or None."""
+        try:
+            area = window.client_area(self.hwnd)
+            if not area or area[2] <= 0 or area[3] <= 0 or self._obstruction(area) or self._covered():
+                return None
+            wide, high, rgb = capture.grab_rgb(*area, max_width=width, dpi=window.dpi(self.hwnd))
+            if self._obstruction(area) or not any(rgb):  # black: it cannot be captured, or is loading
+                return None
+        except JoshuaError:
+            return None
+        scale = wide / capture.scaled_size(area[2], area[3], self.game.max_width)[0]
+        ignore = tuple((math.floor(l * scale), math.floor(t * scale), math.ceil(r * scale), math.ceil(b * scale))
+                       for l, t, r, b in self.game.ignore_areas)
+        return watch.Picture(wide, high, rgb, ignore)
 
     def _photograph(self, keep=True):
         """Capture the game's area, only if nothing else can be in the picture."""

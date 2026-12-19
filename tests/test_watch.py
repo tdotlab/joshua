@@ -1,0 +1,368 @@
+"""Watching a step as it plays, looking around, turning by degrees, and the record of a session."""
+
+import base64
+import contextlib
+import io
+import json
+import os
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+import support  # noqa: F401  (the import path)
+from joshua import JoshuaError, capture, config, journal, timeline, watch
+from joshua.result import Result
+from joshua.server import Server
+
+WIDE, HIGH = 20, 10
+
+
+def picture(changed=0, shade=200, base=0, ignore=()):
+    """A picture whose first `changed` pixels of 200 differ from a plain one."""
+    rgb = bytes([shade] * 3) * changed + bytes([base] * 3) * (WIDE * HIGH - changed)
+    return watch.Picture(WIDE, HIGH, rgb, ignore)
+
+
+def play(watcher, shares, segments=None):
+    """Run a watcher over 200 ms samples, each differing from the one before by a share in percent.
+
+    Returns the ms at which it ended the input, or None.
+    """
+    segments = segments or [timeline.Segment(ms=200 * len(shares) + 100, keys=("w",))]
+    shades, current = [picture()], bytearray(picture().rgb)
+    for number, share in enumerate(shares[1:]):
+        for pixel in range(round(share * 2)):
+            at = pixel * 3
+            current[at:at + 3] = bytes([(current[at] + 100) % 256] * 3)
+        shades.append(watch.Picture(WIDE, HIGH, bytes(current)))
+    queue = iter(shades)
+    watcher.begin(lambda width: next(queue, None))
+    total = 0
+    for index, segment in enumerate(segments):
+        for at in range(50, segment.ms + 1, 50):
+            if watcher(index, segment, at):
+                return total + at
+        total += segment.ms
+    return None
+
+
+class WatcherTests(unittest.TestCase):
+    def test_a_walk_that_hits_a_wall_ends(self):
+        watcher = watch.Watcher()
+        self.assertEqual(play(watcher, [0, 10, 12, 20, 0, 0, 0, 0, 0]), 1600)
+        self.assertIn("stopped getting anywhere new while w was held", watcher.blocked)
+
+    def test_a_bobbing_view_against_a_wall_still_counts(self):
+        walk = [picture(n, shade) for n, shade in ((0, 0), (40, 90), (90, 150))]
+        bob = [picture(n, 200) for n in (100, 106, 100, 94, 106, 100, 94, 106)]
+        self.assertEqual(self.ends(walk + bob), 2200)
+
+    def test_repeating_scenery_passed_at_speed_does_not_end_the_walk(self):
+        self.assertIsNone(self.ends([picture(n) for n in (0, 60, 10, 80) * 5]))
+
+    def ends(self, pictures):
+        """The ms at which a walk showing these, one per sample, is ended."""
+        watcher, shots = watch.Watcher(), iter(pictures)
+        watcher.begin(lambda width: next(shots))
+        segment = timeline.Segment(ms=200 * len(pictures), keys=("w",))
+        return next((at for at in range(200, segment.ms + 1, 200) if watcher(0, segment, at)), None)
+
+    def test_a_walk_that_never_moves_ends_after_longer(self):
+        watcher = watch.Watcher()
+        self.assertEqual(play(watcher, [0] * 10), 1000)
+        self.assertIn("did not change while w was held", watcher.blocked)
+
+    def test_a_quiet_scene_or_a_small_sprite_does_not_end_the_walk(self):
+        def sprite(at):
+            rgb = bytearray(WIDE * HIGH * 3)
+            rgb[at * 3:(at + 2) * 3] = b"\xff" * 6
+            return watch.Picture(WIDE, HIGH, bytes(rgb))
+
+        self.assertIsNone(self.ends([sprite(2 * n) for n in range(15)]))
+        self.assertEqual(self.ends([sprite(2 * min(n, 5)) for n in range(15)]), 2000)
+        self.assertIsNone(play(watch.Watcher(), [0, 30, 9, 9, 9, 9, 9, 9]))
+
+    def test_a_turn_is_not_compared_with_the_walk_after_it(self):
+        segments = [timeline.Segment(ms=600, mouse_move=(500, 0)), timeline.Segment(ms=1600, keys=("w",))]
+        self.assertIsNone(play(watch.Watcher(), [0, 60, 70, 60, 1, 1, 1, 1, 1, 1, 1], segments))
+
+    def test_only_held_movement_keys_count(self):
+        for segment in (timeline.Segment(ms=2000), timeline.Segment(ms=2000, keys=("e",)),
+                        timeline.Segment(ms=2000, keys=("w",), mouse_move=(50, 0))):
+            self.assertIsNone(play(watch.Watcher(), [0] * 10, [segment]))
+
+    def test_it_can_be_told_not_to_stop(self):
+        watcher = watch.Watcher(stop_when_blocked=False)
+        self.assertIsNone(play(watcher, [0, 20, 20, 0, 0, 0, 0, 0, 0]))
+        self.assertIsNone(watcher.blocked)
+
+    def test_pictures_that_cannot_be_taken_prove_nothing(self):
+        watcher = watch.Watcher()
+        watcher.begin(lambda width: None)
+        segment = timeline.Segment(ms=4000, keys=("w",))
+        self.assertFalse(any(watcher(0, segment, at) for at in range(0, 4000, 50)))
+        self.assertIsNone(watcher.strip(4000))
+
+    def test_a_change_in_an_ignored_area_does_not_hide_a_stall(self):
+        # A clock in the top row changes all the time.
+        box = ((0, 0, WIDE, 1),)
+        shots = iter([picture(), picture(100), picture()] + [picture(20, shade=40 * n, ignore=box) for n in range(1, 6)])
+        watcher = watch.Watcher()
+        watcher.begin(lambda width: next(shots))
+        segment = timeline.Segment(ms=1600, keys=("w",))
+        self.assertTrue(any(watcher(0, segment, at) for at in range(200, 1601, 200)))
+
+    def test_no_picture_is_started_that_would_outlast_the_segment(self):
+        watcher = watch.Watcher()
+        taken = []
+        watcher.begin(lambda width: taken.append(1) or picture())
+        watcher._cost = 40
+        watcher(0, timeline.Segment(ms=1000), 930, left=70)
+        self.assertEqual(taken, [])
+        watcher(0, timeline.Segment(ms=1000), 900, left=100)
+        self.assertEqual(taken, [1])
+
+    def test_the_strip_shows_the_middle_in_order(self):
+        watcher = watch.Watcher()
+        play(watcher, [0, 10, 10, 10, 10, 10, 10, 10, 10])
+        strip = watcher.strip(1900)
+        self.assertEqual(strip.times, (400, 1000, 1400))
+        self.assertEqual((strip.width, strip.height), (3 * WIDE + 8, HIGH))
+        self.assertEqual(capture.decode_png_rgb(strip.png)[:2], (strip.width, strip.height))
+
+    def test_no_strip_for_a_short_step_or_one_where_nothing_changed(self):
+        watcher = watch.Watcher(stop_when_blocked=False)
+        play(watcher, [0, 0, 0, 0, 0, 0])
+        self.assertIsNone(watcher.strip(1300))
+        watcher = watch.Watcher()
+        play(watcher, [0, 10, 10, 10])
+        self.assertIsNone(watcher.strip(700))
+
+
+class JoinTests(unittest.TestCase):
+    def test_pictures_are_joined_in_order_with_a_gap(self):
+        red, blue = b"\xff\0\0" * 2, b"\0\0\xff" * 2
+        self.assertEqual(capture.join([(1, 2, red), (1, 2, blue)], gap=1),
+                         (3, 2, (b"\xff\0\0" + b"\xff" * 3 + b"\0\0\xff") * 2))
+
+    def test_pictures_of_different_heights_are_refused(self):
+        self.assertIsNone(watch.side_by_side([watch.Picture(1, 1, b"abc"), watch.Picture(1, 2, b"abcdef")]))
+
+
+class TurnTests(unittest.TestCase):
+    def test_degrees_become_mouse_motion(self):
+        left, right = timeline.parse([{"ms": 100, "turn": -90}, {"ms": 100, "turn": 4.5}], 9)
+        self.assertEqual((left.mouse_move, right.mouse_move), ((-1000, 0), (50, 0)))
+
+    def test_turn_needs_a_calibration_and_stands_alone(self):
+        with self.assertRaisesRegex(JoshuaError, "degrees_per_100px"):
+            timeline.parse([{"ms": 100, "turn": 90}])
+        with self.assertRaisesRegex(JoshuaError, "not both"):
+            timeline.parse([{"ms": 100, "turn": 90, "mouse_move": [1, 1]}], 9)
+        for bad in (361, "90", True, float("nan")):
+            with self.assertRaisesRegex(JoshuaError, "turn must be"):
+                timeline.parse([{"ms": 100, "turn": bad}], 9)
+
+    def test_both_kinds_of_game_can_be_calibrated(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "games.json"
+
+            def load(value):
+                path.write_text(json.dumps({
+                    "web": {"kind": "browser", "url": "http://127.0.0.1:8000/", "degrees_per_100px": value},
+                    "win": {"exe": "a.exe", "hold": "none", "degrees_per_100px": value}}), encoding="utf-8")
+                return [game.degrees_per_100px for game in config.load(path).values()]
+
+            self.assertEqual(load(8.4), [8.4, 8.4])
+            self.assertEqual(load(9), [9, 9])
+            for bad in (0, -9, 1000, "9", True):
+                with self.subTest(bad), self.assertRaises(JoshuaError):
+                    load(bad)
+
+
+class WatchedSession:
+    """Plays segments through the watcher it is given, showing `view(heading)` each time."""
+
+    stopped = None
+    view = staticmethod(lambda heading: picture(min(200, abs(heading) // 10)))
+
+    def __init__(self, game):
+        self.game, self.process = game, self
+        self.frame = capture.Frame(capture.encode_rgb(WIDE, HIGH, bytes(600)), WIDE, HIGH, WIDE, HIGH, False)
+        self.heading, self.watchers = 0, []
+
+    def alive(self):
+        return True
+
+    @classmethod
+    def start(cls, game):
+        session = cls(game)
+        return session, Result(session.frame, 0, 100, state="clock")
+
+    def step(self, segments, settle_ms=100, watcher=None):
+        self.watchers.append(watcher)
+        played = 0
+        if watcher:
+            watcher.begin(lambda width: self.view(self.heading))
+        for index, segment in enumerate(segments):
+            self.heading += (segment.mouse_move or (0, 0))[0]
+            for at in range(50, segment.ms + 1, 50):
+                played += 50
+                if watcher and watcher(index, segment, at):
+                    return Result(self.frame, played, played, state="clock", changed=1.0)
+        return Result(self.frame, played, played, stopped=self.stopped, state="clock", changed=1.0)
+
+    def close(self, close_game=False):
+        return "closed"
+
+
+class ToolTests(unittest.TestCase):
+    degrees = 9
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = Path(folder.name) / "sessions"
+        self.server = Server(session_class=WatchedSession, lock=mock.Mock(), journal=journal.Journal(self.folder))
+        self.addCleanup(self.server.shutdown)
+        self.games = {"web": config.BrowserGame(name="web", url="http://127.0.0.1:8000/",
+                                                degrees_per_100px=self.degrees)}
+        patcher = mock.patch.object(config, "load", lambda: self.games)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.opening = self.call("start_game", game="web")
+
+    def call(self, tool, client=None, **arguments):
+        return self.server.handle({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                                   "params": {"name": tool, "arguments": arguments}}, client)["result"]
+
+    def said(self, reply):
+        return " ".join(part["text"] for part in reply["content"] if part["type"] == "text")
+
+    def images(self, reply):
+        return [part for part in reply["content"] if part["type"] == "image"]
+
+    def log(self):
+        folders = list(self.folder.iterdir())
+        self.assertEqual(len(folders), 1)
+        lines = (folders[0] / journal.LOG).read_text(encoding="utf-8").splitlines()
+        return folders[0], [json.loads(line) for line in lines]
+
+
+class StepToolTests(ToolTests):
+    def test_a_short_step_is_not_watched(self):
+        reply = self.call("step", segments=[{"ms": 400, "keys": ["w"]}])
+        self.assertEqual(self.server.session.watchers, [None])
+        self.assertEqual(len(self.images(reply)), 1)
+
+    def test_a_longer_step_returns_the_screenshot_then_a_strip(self):
+        reply = self.call("step", segments=[{"ms": 500, "turn": 30}, {"ms": 500, "turn": 30}])
+        self.assertEqual([part["type"] for part in reply["content"]], ["text", "image", "text", "image"])
+        self.assertIn("left to right", self.said(reply))
+
+    def test_a_blocked_step_says_so_without_blaming_the_user(self):
+        reply = self.call("step", segments=[{"ms": 5000, "keys": ["w"]}])
+        said = self.said(reply)
+        self.assertIn("Input played for 1000 ms. Joshua ended the input there, 5000 ms", said)
+        self.assertNotIn("stopped early", said)
+        reply = self.call("step", segments=[{"ms": 5000, "keys": ["w"]}], stop_when_blocked=False)
+        self.assertIn("Input played for 5000 ms.", self.said(reply))
+        self.assertTrue(self.call("step", segments=[{"ms": 5000}], stop_when_blocked="no")["isError"])
+
+
+class LookAroundTests(ToolTests):
+    def test_three_views_and_the_heading_is_restored(self):
+        self.assertIn("mouse_move [100, 0] turns 9 degrees right", self.said(self.opening))
+        self.server.session.view = lambda heading: picture(50 if heading < 0 else 150 if heading else 100)
+        reply = self.call("look_around")
+        self.assertEqual(self.server.session.heading, 0)
+        image, = self.images(reply)
+        width, _, rgb = capture.decode_png_rgb(base64.b64decode(image["data"]))
+        bright = [sum(rgb[(row * width + x) * 3] == 200 for row in range(HIGH) for x in range(at, at + WIDE))
+                  for at in (0, WIDE + 4, 2 * (WIDE + 4))]
+        self.assertEqual(bright, [50, 100, 150])
+        self.assertIn("90 degrees to your left, straight ahead", self.said(reply))
+        self.assertNotIn("look the same", self.said(reply))
+
+    def test_it_says_when_the_mouse_does_not_turn_the_view(self):
+        self.server.session.view = lambda heading: picture()
+        self.assertIn("look the same", self.said(self.call("look_around", angle=45)))
+
+    def test_an_interrupted_look_warns_about_the_heading(self):
+        self.server.session.stopped = "the game lost focus"
+        reply = self.call("look_around")
+        self.assertIn("Input stopped early: the game lost focus", self.said(reply))
+        self.assertIn("facing another way", self.said(reply))
+
+    def test_the_angle_is_checked(self):
+        for angle in (0, 200, "90"):
+            self.assertTrue(self.call("look_around", angle=angle)["isError"])
+
+
+class UncalibratedTests(ToolTests):
+    degrees = None
+
+    def test_turning_by_degrees_explains_what_is_missing(self):
+        self.assertNotIn("Turning is measured", self.said(self.opening))
+        for reply in (self.call("look_around"), self.call("step", segments=[{"ms": 100, "turn": 10}])):
+            self.assertTrue(reply["isError"])
+            self.assertIn("degrees_per_100px", self.said(reply))
+
+
+class JournalTests(ToolTests):
+    def test_a_session_is_recorded_from_start_to_end(self):
+        self.call("step", segments=[{"ms": 100, "keys": ["w"]}])
+        self.call("step", segments=[{"ms": 100, "keys": ["nonsense"]}])
+        self.call("end_session")
+        self.call("list_games")
+        folder, entries = self.log()
+        self.assertRegex(folder.name, r"^\d{8}-\d{6}-web$")
+        self.assertEqual([(e["call"], e["tool"], e["error"]) for e in entries],
+                         [(1, "start_game", False), (2, "step", False), (3, "step", True), (4, "end_session", False)])
+        self.assertEqual(entries[1]["arguments"], {"segments": [{"ms": 100, "keys": ["w"]}]})
+        self.assertIn("100 ms of game time passed", entries[1]["text"][0])
+        self.assertEqual(entries[1]["pictures"], ["0002-1.png"])
+        self.assertEqual((folder / "0002-1.png").read_bytes()[:4], b"\x89PNG")
+
+    def test_calls_by_someone_else_are_left_out(self):
+        self.call("step", client="another", segments=[{"ms": 100}])
+        self.assertEqual([entry["tool"] for entry in self.log()[1]], ["start_game"])
+
+    def test_a_record_that_fails_does_not_stop_play(self):
+        with mock.patch.object(journal.Journal, "_write", side_effect=OSError("disk full")), \
+                contextlib.redirect_stderr(io.StringIO()) as said:
+            for _ in range(2):
+                self.assertFalse(self.call("step", segments=[{"ms": 100}])["isError"])
+        self.assertEqual(said.getvalue().count("disk full"), 1)
+
+    def test_the_oldest_records_make_room_and_nothing_else_is_touched(self):
+        with tempfile.TemporaryDirectory() as root:
+            root = Path(root)
+            for name in ("20260101-000000-old", "20260102-000000-mixed", "20260103-000000-kept", "holiday"):
+                (root / name).mkdir()
+                (root / name / journal.LOG).write_bytes(b"x" * 100)
+                (root / name / "0001-1.png").write_bytes(b"x" * 100)
+                os.utime(root / name / journal.LOG, (0, 0))
+            (root / "20260102-000000-mixed" / "mine.txt").write_text("keep")
+            recent = root / "20260101-000000-recent"
+            recent.mkdir()
+            (recent / journal.LOG).write_bytes(b"x" * 100)
+            made = journal.Journal(root, most_bytes=300)
+            made.record("start_game", {}, {"content": [], "isError": False}, 0.1, "New Game!")
+            self.assertEqual(sorted(p.name for p in root.iterdir() if p != made.session),
+                             ["20260101-000000-recent", "20260102-000000-mixed", "20260103-000000-kept", "holiday"])
+            self.assertEqual([p.name for p in (root / "20260102-000000-mixed").iterdir()], ["mine.txt"])
+            self.assertTrue(made.session.name.endswith("-new-game"))
+
+    def test_where_it_goes_is_the_users_choice(self):
+        with mock.patch.dict(os.environ, {"JOSHUA_LOG": "off"}):
+            self.assertIsNone(journal.from_environment())
+        with mock.patch.dict(os.environ, {"JOSHUA_LOG": "elsewhere"}):
+            self.assertEqual(journal.from_environment().folder, Path("elsewhere"))
+        with mock.patch.dict(os.environ, {"JOSHUA_LOG": "", "JOSHUA_GAMES": str(Path("some") / "games.json")}):
+            self.assertEqual(journal.from_environment().folder, Path("some") / "sessions")
+
+
+if __name__ == "__main__":
+    unittest.main()

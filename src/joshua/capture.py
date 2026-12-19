@@ -25,14 +25,18 @@ def scaled_size(width, height, max_width):
     return max_width, max(1, round(height * max_width / width))
 
 
-def encode_png(width, height, bgrx):
-    """PNG bytes from top-down 32-bit BGRX pixel data."""
-    if len(bgrx) != width * height * 4:
-        raise ValueError("pixel data does not match the image size")
-    rgb = bytearray(width * height * 3)
+def _rgb(bgrx):
+    rgb = bytearray(len(bgrx) // 4 * 3)
     rgb[0::3] = bgrx[2::4]
     rgb[1::3] = bgrx[1::4]
     rgb[2::3] = bgrx[0::4]
+    return rgb
+
+
+def encode_rgb(width, height, rgb):
+    """PNG bytes from top-down 24-bit RGB pixel data."""
+    if len(rgb) != width * height * 3:
+        raise ValueError("pixel data does not match the image size")
     stride = width * 3
     raw = b"".join(b"\0" + rgb[row * stride:(row + 1) * stride] for row in range(height))
 
@@ -42,6 +46,23 @@ def encode_png(width, height, bgrx):
     header = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
     return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header)
             + chunk(b"IDAT", zlib.compress(raw, 4)) + chunk(b"IEND", b""))
+
+
+def encode_png(width, height, bgrx):
+    """PNG bytes from top-down 32-bit BGRX pixel data."""
+    if len(bgrx) != width * height * 4:
+        raise ValueError("pixel data does not match the image size")
+    return encode_rgb(width, height, _rgb(bgrx))
+
+
+def join(pictures, gap=4):
+    """(width, height, rgb) pictures of one height, side by side with white between them."""
+    height = pictures[0][1]
+    between = b"\xff" * (gap * 3)
+    rows = []
+    for row in range(height):
+        rows.append(between.join(bytes(rgb[row * width * 3:(row + 1) * width * 3]) for width, _, rgb in pictures))
+    return sum(width for width, _, _ in pictures) + gap * (len(pictures) - 1), height, b"".join(rows)
 
 
 @dataclass(frozen=True)
@@ -307,8 +328,8 @@ def blacken_corners(pixels, width, height, radius):
                     pixels[at:at + 4] = bytes(4)
 
 
-def grab(left, top, width, height, max_width=1280, dpi=96):
-    """Capture a window's area, downscaled to at most max_width pixels across.
+def grab_pixels(left, top, width, height, max_width=1280, dpi=96):
+    """Capture a window's area, downscaled to at most max_width pixels across: (width, height, BGRX).
 
     dpi is that of the display showing it, which sets how round its corners are.
     """
@@ -343,5 +364,17 @@ def grab(left, top, width, height, max_width=1280, dpi=96):
         api.DeleteDC(memory)
         api.ReleaseDC(None, screen)
     blacken_corners(pixels, out_width, out_height, corner_radius(dpi, out_width / width))
+    return out_width, out_height, pixels
+
+
+def grab_rgb(left, top, width, height, max_width, dpi=96):
+    """Like grab_pixels, as (width, height, RGB)."""
+    out_width, out_height, pixels = grab_pixels(left, top, width, height, max_width, dpi)
+    return out_width, out_height, bytes(_rgb(pixels))
+
+
+def grab(left, top, width, height, max_width=1280, dpi=96):
+    """Like grab_pixels, as a Frame."""
+    out_width, out_height, pixels = grab_pixels(left, top, width, height, max_width, dpi)
     blank = not any(pixels[0::4]) and not any(pixels[1::4]) and not any(pixels[2::4])
     return Frame(encode_png(out_width, out_height, pixels), out_width, out_height, width, height, blank)
