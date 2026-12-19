@@ -418,7 +418,7 @@ class Session:
         if problem:
             return None, problem
         frame = capture.grab(*area, max_width=self.game.max_width,
-                             dpi=window.dpi(self.hwnd))
+                             dpi=window.dpi(self.hwnd), detail=keep)
         # Something may have popped up or moved while the picture was being taken.
         problem = self._obstruction(area)
         if problem:

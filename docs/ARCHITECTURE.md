@@ -164,8 +164,41 @@ later live run in the dark), and ended no walk at normal speed; it did end one
 that scraped along a wall at a third of it.
 It has not been tried on a commercial game.
 
+A segment with `"picture": true` gets one as it ends instead, 426 pixels wide, and
+these replace the strip; the blocked check goes on as before. If the end passes
+between two calls, the picture is taken as the next segment starts.
+
 `look_around` is an ordinary step whose turns cancel out exactly in pixels, with
 a picture taken in each rest between them.
+
+### Aiming, zooming and remembering
+
+Published game agents mostly fail at judging how far to turn and move, at reading
+small things, and at repeating what does not work, not at thinking too slowly
+once the game waits for them ([GTAGym](https://arxiv.org/pdf/2611.13028),
+[GameWorld](https://arxiv.org/pdf/2604.07429)). In
+[GameStation](https://arxiv.org/abs/2612.05164), letting the agent choose its
+pictures and keep its own notes each raised scores. So Joshua does the
+arithmetic and the remembering, and leaves the deciding to the agent:
+
+- `look_at` (`timeline.aim`) converts a pixel to degrees for a flat projection, then
+  to mouse movement. It is refused without a current screenshot, because the
+  pixel would point at something else by then. A view 75 to 105 degrees wide
+  taken for 90 leaves at most a third of the distance, so aiming again converges.
+- `look` with a `region` cuts from the full-size pixels when the window is larger than
+  the screenshot (`Frame.detail`, kept for the latest screenshot only). Otherwise it
+  can only enlarge what the agent already had. Keeping them took a
+  1920x1080 screen copy from 55 to 85 ms.
+- The last 20 screenshots stay in memory, numbered, for `look`.
+- After three steps in a row that held input and changed under 0.5% of the picture,
+  the reply says so. That threshold is a guess, not measured.
+- `save_notes` (`notes.py`) keeps one short file per game, replaced whole so that it
+  is rewritten rather than growing. The next player is told they are an earlier
+  player's words, not the user's.
+
+Not built: letting the agent write small controllers that run during a step.
+[AutoPILOT](https://arxiv.org/html/2611.28202) reports 68.6% against 38.3% with
+them, but it means running an agent's code on the user's PC.
 
 Screen copying is simple and works for windowed and borderless games. It cannot
 see exclusive fullscreen, which is why covered or hidden games yield no picture

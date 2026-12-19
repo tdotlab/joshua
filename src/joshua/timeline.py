@@ -1,5 +1,6 @@
 """The input language an agent speaks: a list of timed segments."""
 
+import math
 from dataclasses import dataclass
 
 from . import JoshuaError
@@ -68,6 +69,8 @@ _CTRL = {"ctrl", "rightctrl"}
 _FORBIDDEN = ((_ALT, {"tab"}), (_ALT, {"esc"}), (_CTRL, {"esc"}), (_ALT, {"space"}))
 BUTTONS = ("left", "right", "middle")
 MAX_TURN = 360
+MAX_PICTURES = 3         # segments of one step that may ask for a picture
+VIEW_DEGREES = 90        # a common field of view, for a game whose own has not been measured
 UNCALIBRATED = ("turning by degrees needs this game's degrees_per_100px in games.json. Use mouse_move instead: measure"
                 " how far [100, 0] turns the view, against a compass or by counting them in a full turn, and tell"
                 " the user the number so they can add it.")
@@ -80,6 +83,7 @@ class Segment:
     buttons: tuple = ()
     mouse_to: tuple | None = None
     mouse_move: tuple | None = None
+    picture: bool = False  # the agent wants to see the end of this segment
 
 
 def _names(value, allowed, field, index):
@@ -127,8 +131,39 @@ def pixels(degrees, degrees_per_100px):
     return round(degrees * 100 / degrees_per_100px)
 
 
-def _turn(item, index, degrees_per_100px):
-    """A segment's mouse_move, worked out from its turn if it has one."""
+def aim(point, size, degrees_per_100px, view_degrees=None, tilt_per_100px=None):
+    """The mouse motion that brings a screenshot pixel to the middle of a perspective view.
+
+    size is the screenshot's. Without tilt_per_100px the view only turns, and does not tilt. If
+    the real view is 75 to 105 degrees wide, taking it to be 90 leaves at most a third of the distance, so
+    aiming again from the new screenshot closes in. A much narrower one would swing from side to side.
+    """
+    (x, y), (width, height) = point, size
+    if not (0 <= x < width and 0 <= y < height):
+        raise JoshuaError(f"look_at {list(point)} is outside the {width}x{height} screenshot")
+    # How far off the middle the pixel is, on a screen one unit in front of the eye.
+    unit = 2 * math.tan(math.radians(view_degrees or VIEW_DEGREES) / 2) / width
+    across, down = (x + 0.5 - width / 2) * unit, (y + 0.5 - height / 2) * unit
+    right = pixels(math.degrees(math.atan(across)), degrees_per_100px)
+    if not tilt_per_100px:
+        return right, 0
+    return right, pixels(math.degrees(math.atan(down / math.hypot(1, across))), tilt_per_100px)
+
+
+def _turn(item, index, degrees_per_100px, aimed):
+    """A segment's mouse_move, worked out from its look_at or turn if it has one."""
+    given = [field for field in ("mouse_move", "turn", "look_at", "mouse_to") if item.get(field) is not None]
+    if "look_at" in given:
+        if given != ["look_at"]:
+            other = next(field for field in given if field != "look_at")
+            raise JoshuaError(f"segment {index}: use look_at or {other}, not both")
+        if index:
+            raise JoshuaError(f"segment {index}: look_at points into the latest screenshot, so it only works in"
+                              " the first segment, before anything has moved")
+        point = _pair(item["look_at"], "look_at", index)
+        if not degrees_per_100px or aimed is None:
+            raise JoshuaError(f"segment {index}: {UNCALIBRATED}")
+        return aimed(point)
     turn = item.get("turn")
     if turn is None:
         return _pair(item.get("mouse_move"), "mouse_move", index)
@@ -141,8 +176,11 @@ def _turn(item, index, degrees_per_100px):
     return (pixels(turn, degrees_per_100px), 0)
 
 
-def parse(raw, degrees_per_100px=None):
-    """Validate the agent's segments before anything touches the keyboard."""
+def parse(raw, degrees_per_100px=None, aimed=None):
+    """Validate the agent's segments before anything touches the keyboard.
+
+    aimed(point) gives the mouse motion for a look_at.
+    """
     if not isinstance(raw, list) or not raw:
         raise JoshuaError("segments must be a non-empty list")
     if len(raw) > MAX_SEGMENTS:
@@ -152,7 +190,7 @@ def parse(raw, degrees_per_100px=None):
     for index, item in enumerate(raw):
         if not isinstance(item, dict):
             raise JoshuaError(f"segment {index} must be an object")
-        extra = set(item) - {"ms", "keys", "buttons", "mouse_to", "mouse_move", "turn"}
+        extra = set(item) - {"ms", "keys", "buttons", "mouse_to", "mouse_move", "turn", "look_at", "picture"}
         if extra:
             raise JoshuaError(f"segment {index}: unknown fields {sorted(extra)}")
         ms = item.get("ms")
@@ -166,13 +204,19 @@ def parse(raw, degrees_per_100px=None):
             raise JoshuaError(f"segment {index}: Alt+F4 would close the game; use end_session")
         if _ALT & set(keys) and _CTRL & set(keys) and "f12" in keys:
             raise JoshuaError(f"segment {index}: Ctrl+Alt+F12 is reserved for the user's abort")
+        picture = item.get("picture", False)
+        if not isinstance(picture, bool):
+            raise JoshuaError(f"segment {index}: picture must be true or false")
         segments.append(Segment(
             ms=ms, keys=keys,
             buttons=_names(item.get("buttons"), BUTTONS, "buttons", index),
             mouse_to=_pair(item.get("mouse_to"), "mouse_to", index),
-            mouse_move=_turn(item, index, degrees_per_100px),
+            mouse_move=_turn(item, index, degrees_per_100px, aimed),
+            picture=picture,
         ))
         total += ms
+    if sum(segment.picture for segment in segments) > MAX_PICTURES:
+        raise JoshuaError(f"at most {MAX_PICTURES} segments of a step may ask for a picture")
     if total > MAX_TOTAL_MS:
         raise JoshuaError(f"a step may last at most {MAX_TOTAL_MS} ms; this one is {total} ms")
     return segments

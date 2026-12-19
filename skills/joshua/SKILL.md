@@ -1,6 +1,6 @@
 ---
 name: joshua
-description: How to play a game through the Joshua MCP server (start_game, step, look_around, repause, look, end_session) without getting lost, fighting the pause, misjudging turns, or claiming unfinished goals. Use whenever you play, or are about to play, a game with Joshua's tools.
+description: How to play a game through the Joshua MCP server (start_game, step, look_around, repause, look, save_notes, end_session) without getting lost, fighting the pause, misjudging turns, or claiming unfinished goals. Use whenever you play, or are about to play, a game with Joshua's tools.
 ---
 
 # Playing a game with Joshua
@@ -41,7 +41,11 @@ override this skill wherever they disagree.
 4. **Use the middle of the step.** Steps of 800 ms or more add a strip of small
    pictures from along the way: check it for doorways and turnings you passed. If
    the step says you are probably blocked, do not repeat it: back up and turn.
-   Set `stop_when_blocked: false` only if you were still getting somewhere.
+   Set `stop_when_blocked: false` only if you were still getting somewhere. To
+   choose the moments yourself, put `picture: true` on up to three segments.
+5. **Zoom instead of guessing.** Small text, a distant sign, a dark corner: call
+   `look` with a `region`. It costs no game time. `look` with a `screenshot` number
+   shows an earlier view again.
 
 ## 3D & scrolling camera thresholds
 
@@ -54,6 +58,9 @@ override this skill wherever they disagree.
   when you enter a place or lose your bearings, instead of several turning steps,
   and `turn` (degrees, right positive) instead of `mouse_move`. Not in danger: the
   game runs for about 2 s.
+- **Aiming:** To face something you can see, use `look_at` with its pixel instead
+  of estimating an angle, then walk in the same step. If it lands off centre, use
+  it again from the new screenshot.
 - **Turning:** Small turns look big in one frame. Otherwise use the turn calibration in the
   game's notes and verify against a compass or fixed landmark; if the notes give
   none, measure one by repeating the same `mouse_move` (e.g. `[100, 0]`) until a
@@ -88,3 +95,7 @@ tell the user `"I'm not sure — here is what I see"`.
   early, has no screenshot, says another player is using Joshua, or three
   different tries fail. Call `end_session` when done, leaving the game open
   unless asked to close it.
+- **Notes for the next player:** Before `end_session`, use `save_notes` for what you
+  confirmed and would want to know next time: controls, distances, the way
+  somewhere, what did not work. It replaces the old notes, so keep what is still
+  true. Leave out guesses.

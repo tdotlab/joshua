@@ -17,6 +17,14 @@ has Playwright (the system Python does not).
   stop at the edge of the test window and `look_around`. Run them with the system
   Python: the `.venv` `pythonw.exe` starts the game in a second process, so
   "the game opened no visible window" (all 8 failed that way).
+- Built 2026-12-18: `look_at`, `"picture": true`, `look` with a region or an earlier
+  screenshot, `save_notes` and the stuck notice. In the headless benchmark
+  `look_at` brought a wall edge from either side of the screenshot to within 6
+  pixels of the middle. Their author, playing `bench-obstacle` with `look=dark` from
+  the pictures through the server's tools, rounded the obstacle and walked
+  through the doorway (grade 1: not asked to face back) with no wall bumps; the
+  final run was 5 tool calls, after others spent looking. The calls were replayed from the start each time, and the author
+  knew the benchmark, so this shows that the tools work, not that they help.
 - With Claude Haiku (effort high) as the player, 2026-12-18: one run each of
   `bench-doorway` bright and `look=dark`, with the skill, both grade 2 with no
   wall bumps, in 12 and 13 Joshua calls. Both used `look_around` and `turn`.
@@ -276,6 +284,10 @@ has Playwright (the system Python does not).
 
 ## Not verified
 
+- Whether `look_at`, chosen pictures, zoom, notes and the stuck notice make an agent
+  play better: none has been used by another agent or in a real game. New Vegas's
+  `view_degrees` is unmeasured. Zooming from a window larger than the screenshot
+  is unit-tested only.
 - `try_pause` set-up where nothing names the likely key.
 - The settling pause check outdoors in New Vegas, and in its conversations and
   menus.
@@ -325,7 +337,7 @@ has Playwright (the system Python does not).
 See [ROADMAP.md](ROADMAP.md) for the full 3-pillar plan and verification track.
 
 First, rerun the New Vegas saloon task now that `pause_ms` is 250 in the local
-`games.json`, with more than one run, and find out whether the blocked stop can
+`games.json` and the view width measured first, with more than one run, and find out whether the blocked stop can
 fire outdoors, where the sky and view keep moving.
 
 Benchmark next, all of it fresh since the colours were fixed: test a skill line telling the

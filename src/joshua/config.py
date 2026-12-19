@@ -45,6 +45,8 @@ class Game:
     startup_ms: int = 3000
     max_width: int = 1280
     degrees_per_100px: float | None = None  # how far mouse_move [100, 0] turns the view, if measured
+    view_degrees: float | None = None       # the horizontal field of view, for look_at
+    tilt_per_100px: float | None = None     # how far mouse_move [0, 100] tilts the view down; negative: up
     notes: str = ""
     kind: str = "window"
 
@@ -61,6 +63,8 @@ class BrowserGame:
     keep_profile: bool = False   # keep local storage (saves) between sessions
     memory_mb: int = 2048        # the browser is stopped if it uses more
     degrees_per_100px: float | None = None
+    view_degrees: float | None = None
+    tilt_per_100px: float | None = None
     notes: str = ""
     kind: str = "browser"
     hold: str = "clock"          # always: nothing in the page runs between steps
@@ -68,9 +72,10 @@ class BrowserGame:
 
 
 BROWSER_SETTINGS = ("kind", "url", "origins", "viewport", "frame_ms", "keep_profile", "memory_mb",
-                    "degrees_per_100px", "notes")
+                    "degrees_per_100px", "view_degrees", "tilt_per_100px", "notes")
 MIN_FRAME_MS, MAX_FRAME_MS = 16, 100
 MIN_DEGREES, MAX_DEGREES = 0.1, 360
+MIN_VIEW, MAX_VIEW = 20, 160
 MIN_MEMORY_MB, MAX_MEMORY_MB = 256, 65536
 MIN_VIEWPORT, MAX_VIEWPORT = (160, 120), (3840, 2160)
 
@@ -83,11 +88,15 @@ def user_dir():
     return Path(base) / "joshua"
 
 
+def file_name(game):
+    """A safe name for this game's own files, different for every game name."""
+    slug = re.sub(r"[^a-z0-9]+", "-", game.name.lower()).strip("-")[:40] or "game"
+    return f"{slug}-{hashlib.sha256(game.name.encode('utf-8')).hexdigest()[:8]}"
+
+
 def profile_dir(game):
     """A kept browser profile, one per game name."""
-    slug = re.sub(r"[^a-z0-9]+", "-", game.name.lower()).strip("-")[:40] or "game"
-    digest = hashlib.sha256(game.name.encode("utf-8")).hexdigest()[:8]
-    return user_dir() / "profiles" / f"{slug}-{digest}"
+    return user_dir() / "profiles" / file_name(game)
 
 
 def origin_of(url, field):
@@ -173,14 +182,26 @@ def _ignore_areas(entry, name):
     return tuple(boxes)
 
 
-def _degrees(entry, name):
-    value = _expect(entry, "degrees_per_100px", (int, float), None, name)
-    if value is None:
-        return None
-    if isinstance(value, bool) or not MIN_DEGREES <= value <= MAX_DEGREES:
-        raise JoshuaError(f"games.json: {name}.degrees_per_100px must be a number from {MIN_DEGREES} to"
-                          f" {MAX_DEGREES}: how many degrees mouse_move [100, 0] turns the view right")
-    return float(value)
+def _view_settings(entry, name):
+    """How the mouse turns the view, and how wide the view is, where measured."""
+    meanings = {
+        "degrees_per_100px": (MIN_DEGREES, MAX_DEGREES, "how many degrees mouse_move [100, 0] turns the view right"),
+        "view_degrees": (MIN_VIEW, MAX_VIEW, "how many degrees the screenshot spans from its left edge to its right"),
+        "tilt_per_100px": (MIN_DEGREES, MAX_DEGREES, "how many degrees mouse_move [0, 100] tilts the view down,"
+                           " or negative if it tilts it up"),
+    }
+    found = {}
+    for key, (low, high, meaning) in meanings.items():
+        value = _expect(entry, key, (int, float), None, name)
+        if value is not None:
+            size = abs(value) if key == "tilt_per_100px" else value
+            if isinstance(value, bool) or not low <= size <= high:
+                raise JoshuaError(f"games.json: {name}.{key} must be a number from {low} to {high}: {meaning}")
+            found[key] = float(value)
+    for key in ("view_degrees", "tilt_per_100px"):
+        if key in found and "degrees_per_100px" not in found:
+            raise JoshuaError(f"games.json: {name}.{key} is for aiming, which also needs degrees_per_100px")
+    return found
 
 
 def _steam_appid(entry, launch, name):
@@ -232,7 +253,7 @@ def _browser_game(entry, name):
         raise JoshuaError(f"games.json: {name}.memory_mb must be from {MIN_MEMORY_MB} to {MAX_MEMORY_MB}")
     return BrowserGame(name=name, url=url, origins=tuple(allowed), viewport=tuple(viewport), frame_ms=frame_ms,
                        keep_profile=_expect(entry, "keep_profile", bool, False, name), memory_mb=memory_mb,
-                       degrees_per_100px=_degrees(entry, name),
+                       **_view_settings(entry, name),
                        notes=_expect(entry, "notes", str, "", name))
 
 
@@ -288,7 +309,7 @@ def load(path=None):
             **holding, launch=launch, steam_appid=_steam_appid(entry, launch, name),
             window_title=_expect(entry, "window_title", str, None, name),
             startup_ms=startup_ms, max_width=max_width, ignore_areas=_ignore_areas(entry, name),
-            degrees_per_100px=_degrees(entry, name),
+            **_view_settings(entry, name),
             notes=_expect(entry, "notes", str, "", name),
         )
     return games

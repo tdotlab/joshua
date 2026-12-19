@@ -14,6 +14,7 @@ from . import capture
 SAMPLE_MS = 200
 MIN_WATCH_MS = 800       # a shorter step has no middle worth showing, and no time to see a stall
 STRIP_PICTURES = 3
+END_MS = 40              # in real time, a picture of a segment's end is taken this long before it
 STRIP_WIDTH = 320        # of each picture
 LOOK_WIDTH = 426         # three make one 1280-pixel image
 
@@ -76,6 +77,8 @@ class Watcher:
         self._index, self._before, self._ms = None, 0, 0
         self._next = SAMPLE_MS
         self._cost = 0
+        self._asked = []         # the pictures the agent asked for, as samples
+        self._due = False        # one is to be taken
         self._walk()
 
     def begin(self, grab):
@@ -90,9 +93,14 @@ class Watcher:
 
     def __call__(self, index, segment, at, left=None):
         if index != self._index:
+            if self._due:  # the last segment ended before its picture was taken; this is the next best moment
+                self._take(self._before + self._ms)
             self._before += self._ms
-            self._index, self._ms = index, segment.ms
+            self._index, self._ms, self._due = index, segment.ms, segment.picture
         now = self._before + at
+        if self._due and segment.ms - at <= (0 if left is None else max(END_MS, 1.5 * self._cost)):
+            self._take(now)
+            return False
         # A picture takes real time, which must not make the input last longer.
         if now < self._next or (left is not None and left < 2 * self._cost):
             return False
@@ -107,6 +115,14 @@ class Watcher:
             stalled = self._stop and self._stalled(segment, picture)
         self._cost = max(self._cost, (time.perf_counter() - began) * 1000)
         return stalled
+
+    def _take(self, now):
+        self._due = False
+        began = time.perf_counter()
+        picture = self._grab(LOOK_WIDTH)
+        self._cost = max(self._cost, (time.perf_counter() - began) * 1000)
+        if picture:
+            self._asked.append((round(now), picture))
 
     def _stalled(self, segment, picture):
         moving = [key for key in segment.keys if key in MOVE_KEYS]
@@ -130,7 +146,9 @@ class Watcher:
         return self.blocked is not None
 
     def strip(self, played):
-        """Moments from the middle of the input, or None if it was short or nothing changed."""
+        """The moments asked for; or some from the middle, or None if it was short or nothing changed."""
+        if self._asked:
+            return side_by_side([picture for _, picture in self._asked], [at for at, _ in self._asked])
         if played < MIN_WATCH_MS or not self._samples:
             return None
         chosen = []

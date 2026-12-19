@@ -4,9 +4,11 @@ import ctypes
 import math
 import struct
 import zlib
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from . import JoshuaError
+
+MAX_DETAIL_WIDTH = 3840  # 33 MB of pixels
 
 
 @dataclass(frozen=True)
@@ -17,6 +19,8 @@ class Frame:
     source_width: int   # size of the area on screen
     source_height: int
     blank: bool         # every pixel black, which usually means capture failed
+    # (width, height, BGRX) at full size, if the image was scaled down. Kept in memory only, to enlarge parts of.
+    detail: tuple | None = field(default=None, repr=False, compare=False)
 
 
 def scaled_size(width, height, max_width):
@@ -53,6 +57,61 @@ def encode_png(width, height, bgrx):
     if len(bgrx) != width * height * 4:
         raise ValueError("pixel data does not match the image size")
     return encode_rgb(width, height, _rgb(bgrx))
+
+
+def _average(a, b):
+    """The mean of each pair of bytes, all at once as one long number."""
+    size = len(a)
+    a, b = int.from_bytes(a, "big"), int.from_bytes(b, "big")
+    return ((a & b) + (((a ^ b) & int.from_bytes(b"\xfe" * size, "big")) >> 1)).to_bytes(size, "big")
+
+
+def _double(width, height, rgb):
+    """Twice as wide and high, with the pixels in between blended."""
+    stride = width * 3
+    following = bytearray(rgb[3:] + rgb[-3:])
+    for channel in range(3):  # the last pixel of a row has none after it
+        following[stride - 3 + channel::stride] = rgb[stride - 3 + channel::stride]
+    between = _average(rgb, following)
+    wide = bytearray(2 * len(rgb))
+    for channel in range(3):
+        wide[channel::6] = rgb[channel::3]
+        wide[channel + 3::6] = between[channel::3]
+    wide = bytes(wide)
+    stride *= 2
+    below = _average(wide, wide[stride:] + wide[-stride:])
+    rows = []
+    for at in range(0, len(wide), stride):
+        rows += (wide[at:at + stride], below[at:at + stride])
+    return 2 * width, 2 * height, b"".join(rows)
+
+
+def enlarge(frame, region, most=(1280, 960)):
+    """Part of a frame, (left, top, right, bottom) in its pixels with the ends left out, as large as fits in most.
+
+    It is cut from the full-size picture if there is one. Returns a Frame, or None if it cannot be read.
+    """
+    if frame.detail:
+        width, height, pixels = frame.detail
+        size = 4
+    else:
+        width, height, size = frame.width, frame.height, 3
+        raw = _unfiltered_rows(frame.png, width, height)
+        if raw is not None:
+            stride = 1 + width * 3
+            pixels = b"".join(raw[at + 1:at + stride] for at in range(0, len(raw), stride))
+        else:
+            decoded = decode_png_rgb(frame.png)
+            if not decoded:
+                return None
+            pixels = decoded[2]
+    left, right = (round(x * width / frame.width) for x in region[0::2])
+    top, bottom = (round(y * height / frame.height) for y in region[1::2])
+    cut = b"".join(pixels[(y * width + left) * size:(y * width + right) * size] for y in range(top, bottom))
+    wide, high, rgb = right - left, bottom - top, bytes(_rgb(cut)) if size == 4 else cut
+    while 2 * wide <= most[0] and 2 * high <= most[1]:
+        wide, high, rgb = _double(wide, high, rgb)
+    return Frame(encode_rgb(wide, high, rgb), wide, high, right - left, bottom - top, False)
 
 
 def join(pictures, gap=4):
@@ -373,8 +432,11 @@ def grab_rgb(left, top, width, height, max_width, dpi=96):
     return out_width, out_height, bytes(_rgb(pixels))
 
 
-def grab(left, top, width, height, max_width=1280, dpi=96):
-    """Like grab_pixels, as a Frame."""
+def grab(left, top, width, height, max_width=1280, dpi=96, detail=False):
+    """Like grab_pixels, as a Frame. With detail, it also keeps the full-size picture if that is larger."""
     out_width, out_height, pixels = grab_pixels(left, top, width, height, max_width, dpi)
     blank = not any(pixels[0::4]) and not any(pixels[1::4]) and not any(pixels[2::4])
-    return Frame(encode_png(out_width, out_height, pixels), out_width, out_height, width, height, blank)
+    full = None
+    if detail and out_width < width <= MAX_DETAIL_WIDTH and not blank:
+        full = grab_pixels(left, top, width, height, width, dpi)
+    return Frame(encode_png(out_width, out_height, pixels), out_width, out_height, width, height, blank, full)

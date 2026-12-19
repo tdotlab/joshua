@@ -550,7 +550,7 @@ class SessionTests(unittest.TestCase):
                 mock.patch("joshua.window.dpi", lambda _: 144), \
                 mock.patch("joshua.capture.grab", grab):
             session._photograph()
-        self.assertEqual(asked, {"area": (1, 2, 3, 4), "max_width": 640, "dpi": 144})
+        self.assertEqual(asked, {"area": (1, 2, 3, 4), "max_width": 640, "dpi": 144, "detail": True})
 
     def test_a_window_that_vanishes_before_the_picture_is_reported(self):
         session = Session.__new__(Session)
@@ -1277,6 +1277,22 @@ class PrivacyTests(unittest.TestCase):
             self.assertEqual(window.window_at_points(2, 1), "the game window has no visible area")
 
 
+class ViewSettingsTests(unittest.TestCase):
+    def load(self, **settings):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "games.json"
+            path.write_text(json.dumps({"g": {"exe": "g.exe", "hold": "none", **settings}}), encoding="utf-8")
+            return config.load(path)["g"]
+
+    def test_the_view_is_described_in_degrees(self):
+        found = self.load(degrees_per_100px=8.4, view_degrees=91, tilt_per_100px=-8)
+        self.assertEqual((found.degrees_per_100px, found.view_degrees, found.tilt_per_100px), (8.4, 91.0, -8.0))
+        for wrong in ({"view_degrees": 91}, {"degrees_per_100px": 9, "view_degrees": 180},
+                      {"degrees_per_100px": 9, "tilt_per_100px": 0}, {"degrees_per_100px": True}):
+            with self.assertRaises(JoshuaError):
+                self.load(**wrong)
+
+
 class ConfigTests(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
@@ -1418,7 +1434,7 @@ class ServerTests(unittest.TestCase):
         self.assertIsNone(self.server.handle({"jsonrpc": "2.0", "method": "notifications/initialized"}))
         names = [t["name"] for t in self.server.handle(request("tools/list"))["result"]["tools"]]
         self.assertEqual(names, ["list_games", "start_game", "step", "look_around", "repause", "try_pause", "look",
-                                 "end_session"])
+                                 "save_notes", "end_session"])
 
     def test_protocol_errors(self):
         self.assertEqual(self.server.handle(request("nope"))["error"]["code"], -32601)

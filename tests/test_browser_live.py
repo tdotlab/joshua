@@ -15,7 +15,7 @@ import unittest
 from unittest import mock
 
 import support
-from joshua import browser, config, proctree, timeline
+from joshua import browser, capture, config, proctree, timeline
 from joshua.server import Server
 
 
@@ -200,11 +200,11 @@ class BenchmarkBrowserTests(unittest.TestCase):
     def step(self, session, *raw, settle_ms=0):
         return session.step(timeline.parse(list(raw)), settle_ms)
 
-    def serve(self, query="?scenario=doorway"):
+    def serve(self, query="?scenario=doorway", **settings):
         """The benchmark played through the server's own tools, as an agent would."""
         origin = f"http://127.0.0.1:{self.httpd.server_address[1]}"
         game = config.BrowserGame(name="bench", url=f"{origin}/doorway.html{query}", origins=(origin,),
-                                  degrees_per_100px=9)
+                                  degrees_per_100px=9, **settings)
         server = Server(lock=mock.Mock())
         self.addCleanup(server.shutdown)
         patcher = mock.patch.object(config, "load", lambda: {"bench": game})
@@ -239,6 +239,22 @@ class BenchmarkBrowserTests(unittest.TestCase):
         self.assertEqual(self.state(session)["room"], "target")
         red, _, blue = wall()
         self.assertGreater(red, blue, "the bay's side should be amber")
+
+    def test_look_at_brings_what_it_points_at_to_the_middle(self):
+        """Judged by the picture alone: an edge on one side of it must end up in the middle."""
+        def edge(session, low, high):
+            """The column in low..high where the wall's colour changes most, half way up."""
+            width, height, rgb = capture.decode_png_rgb(session.frame.png)
+            row = rgb[(height // 2 - 24) * width * 3:][:width * 3]
+            return max(range(low, high), key=lambda x: sum(abs(row[x * 3 + c] - row[x * 3 - 3 + c]) for c in range(3)))
+
+        for low, high in ((100, 400), (880, 1180)):
+            server, call = self.serve(view_degrees=75)
+            call("step", segments=[{"ms": 400, "turn": 156}])  # facing the doorway
+            start = edge(server.session, low, high)
+            said, _ = call("step", segments=[{"ms": 300, "look_at": [start, 360]}])
+            self.assertIn("look_at turned the view", said)
+            self.assertAlmostEqual(edge(server.session, 560, 720), 640, delta=6, msg=f"from {start}")
 
     def test_a_step_into_a_wall_ends_early_and_shows_its_middle(self):
         server, call = self.serve()

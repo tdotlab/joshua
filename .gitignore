@@ -4,5 +4,6 @@ __pycache__/
 .venv/
 benchmarks/.last_run.json
 sessions/
+notes/
 left-paused.json
 left-paused.tmp

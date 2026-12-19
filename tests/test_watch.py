@@ -4,6 +4,7 @@ import base64
 import contextlib
 import io
 import json
+import math
 import os
 import tempfile
 import unittest
@@ -219,6 +220,7 @@ class WatchedSession:
 
 class ToolTests(unittest.TestCase):
     degrees = 9
+    view_degrees = None
 
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
@@ -227,10 +229,11 @@ class ToolTests(unittest.TestCase):
         self.server = Server(session_class=WatchedSession, lock=mock.Mock(), journal=journal.Journal(self.folder))
         self.addCleanup(self.server.shutdown)
         self.games = {"web": config.BrowserGame(name="web", url="http://127.0.0.1:8000/",
-                                                degrees_per_100px=self.degrees)}
-        patcher = mock.patch.object(config, "load", lambda: self.games)
-        patcher.start()
-        self.addCleanup(patcher.stop)
+                                                degrees_per_100px=self.degrees, view_degrees=self.view_degrees)}
+        for patcher in (mock.patch.object(config, "load", lambda: self.games),
+                        mock.patch.dict(os.environ, JOSHUA_GAMES=str(Path(folder.name) / "games.json"))):
+            patcher.start()
+            self.addCleanup(patcher.stop)
         self.opening = self.call("start_game", game="web")
 
     def call(self, tool, client=None, **arguments):
@@ -269,6 +272,140 @@ class StepToolTests(ToolTests):
         reply = self.call("step", segments=[{"ms": 5000, "keys": ["w"]}], stop_when_blocked=False)
         self.assertIn("Input played for 5000 ms.", self.said(reply))
         self.assertTrue(self.call("step", segments=[{"ms": 5000}], stop_when_blocked="no")["isError"])
+
+
+class PictureTests(ToolTests):
+    def test_the_agent_picks_the_moments(self):
+        reply = self.call("step", segments=[{"ms": 200, "turn": 30, "picture": True}, {"ms": 100},
+                                            {"ms": 200, "turn": 30, "picture": True}, {"ms": 200, "keys": ["w"]}])
+        self.assertIn("at 200 and 500 ms into the input", self.said(reply))
+        self.assertEqual(len(self.images(reply)), 2)
+
+    def test_a_picture_missed_at_the_end_is_taken_at_the_next_start(self):
+        watcher = watch.Watcher()
+        widths = []
+        watcher.begin(lambda width: widths.append(width) or picture())
+        first, second = timeline.Segment(ms=100, picture=True), timeline.Segment(ms=100)
+        watcher(0, first, 10, 90)      # in real time the end may pass between two calls
+        self.assertEqual(widths, [])
+        watcher(1, second, 1, 99)
+        self.assertEqual(widths, [watch.LOOK_WIDTH])
+        self.assertEqual(watcher.strip(200).times, (100,))
+
+    def test_in_real_time_it_is_taken_just_before_the_end(self):
+        watcher = watch.Watcher()
+        watcher.begin(lambda width: picture())
+        segment = timeline.Segment(ms=100, picture=True)
+        for at in range(0, 100, 10):
+            watcher(0, segment, at, 100 - at)
+        self.assertEqual(watcher.strip(100).times, (60,))
+
+    def test_only_a_few(self):
+        with self.assertRaisesRegex(JoshuaError, "at most 3"):
+            timeline.parse([{"ms": 100, "picture": True}] * 4)
+        with self.assertRaisesRegex(JoshuaError, "true or false"):
+            timeline.parse([{"ms": 100, "picture": 1}])
+
+
+class AimTests(ToolTests):
+    view_degrees = 90
+
+    def test_the_maths(self):
+        # With a 90 degree view, the edge of the picture is 45 degrees off; half way out is atan(0.5).
+        self.assertEqual(timeline.aim((999.5, 500), (1000, 1000), 1, 90), (4500, 0))
+        self.assertEqual(timeline.aim((749.5, 0), (1000, 1000), 1, 90), (2657, 0))
+        self.assertEqual(timeline.aim((499.5, 749.5), (1000, 1000), 1, 90, 1), (0, 2657))
+        self.assertEqual(timeline.aim((499.5, 749.5), (1000, 1000), 1, 90, -1), (0, -2657))
+        with self.assertRaisesRegex(JoshuaError, "outside the 1000x1000"):
+            timeline.aim((1000, 5), (1000, 1000), 1)
+
+    def test_a_wrong_view_width_still_closes_in(self):
+        for true in (75, 91, 105):
+            x, width = 1200, 1280
+            for _ in range(3):
+                turned = timeline.aim((x, 0), (width, 720), 0.1)[0] * 0.001  # taken to be 90 degrees wide
+                unit = width / 2 / math.tan(math.radians(true / 2))
+                x = width / 2 + unit * math.tan(math.atan((x - width / 2) / unit) - math.radians(turned))
+            self.assertAlmostEqual(x, width / 2, delta=16, msg=true)
+
+    def test_a_step_aims_and_says_how_far(self):
+        reply = self.call("step", segments=[{"ms": 200, "look_at": [15, 5]}, {"ms": 200, "keys": ["w"]}])
+        self.assertIn("look_at turned the view 28.8 degrees right.", self.said(reply))
+        self.assertEqual(self.server.session.heading, 320)
+        self.assertNotIn("has not been measured", self.said(self.opening))
+
+    def test_it_points_into_the_current_screenshot_only(self):
+        for segments in ([{"ms": 100}, {"ms": 100, "look_at": [1, 1]}],
+                         [{"ms": 100, "look_at": [1, 1], "turn": 5}],
+                         [{"ms": 100, "look_at": [1, 1], "mouse_to": [5, 5]}],
+                         [{"ms": 100, "look_at": [WIDE, 1]}]):
+            self.assertTrue(self.call("step", segments=segments)["isError"])
+        session, played = self.server.session, self.server.session.step
+        session.step = lambda *args, **options: Result(None, 100, 100, no_frame="something covers it", state="clock")
+        self.call("step", segments=[{"ms": 100, "keys": ["w"]}])
+        session.step = played
+        refused = self.call("step", segments=[{"ms": 100, "look_at": [1, 1]}])
+        self.assertIn("no current screenshot", self.said(refused))
+
+
+class StuckTests(ToolTests):
+    def test_steps_that_do_nothing_are_counted(self):
+        session, changed = self.server.session, [0.1, 0.0, 0.2, 9.0, 0.0]
+        session.step = lambda *args, **options: Result(session.frame, 100, 100, state="clock", changed=changed.pop(0))
+        walk = [{"ms": 100, "keys": ["w"]}]
+        said = [self.said(self.call("step", segments=walk)) for _ in range(5)]
+        self.assertEqual(["in a row" in text for text in said], [False, False, True, False, False])
+        changed[:] = [0.0] * 3
+        self.assertNotIn("in a row", "".join(self.said(self.call("step", segments=[{"ms": 100}])) for _ in range(3)))
+
+
+class LookTests(ToolTests):
+    def test_part_of_the_screenshot_is_enlarged(self):
+        session = self.server.session
+        rgb = bytes(range(256)) * 3 * 64 * 64
+        session.frame = capture.Frame(capture.encode_rgb(256, 64 * 64, rgb), 256, 64 * 64, 256, 64 * 64, False)
+        reply = self.call("look", region=[10, 20, 110, 70])
+        self.assertIn("enlarged 8 times", self.said(reply))
+        width, height, big = capture.decode_png_rgb(base64.b64decode(self.images(reply)[0]["data"]))
+        self.assertEqual((width, height), (800, 400))
+        self.assertEqual(big[:3], rgb[(20 * 256 + 10) * 3:][:3])
+        self.assertTrue(self.call("look", region=[0, 0, 5, 5])["isError"])
+        self.assertTrue(self.call("look", region=[0, 0, "5", 5])["isError"])
+
+    def test_earlier_screenshots_by_number(self):
+        session, first = self.server.session, self.server.session.frame
+        self.assertIn("Screenshot 1 is", self.said(self.opening))
+        session.frame = capture.Frame(capture.encode_rgb(WIDE, HIGH, b"\x09" * 600), WIDE, HIGH, WIDE, HIGH, False)
+        self.assertIn("Screenshot 2 is", self.said(self.call("step", segments=[{"ms": 100}])))
+        image, = self.images(self.call("look", screenshot=1))
+        self.assertEqual(base64.b64decode(image["data"]), first.png)
+        self.assertIn("Kept: 1 to 2", self.said(self.call("look", screenshot=7)))
+
+    def test_a_scaled_down_screenshot_is_enlarged_from_the_full_one(self):
+        full = b"".join(bytes([x, 0, 0, 0]) for _ in range(80) for x in range(160))  # blue goes up by one a pixel
+        small = capture.Frame(capture.encode_rgb(80, 40, bytes(9600)), 80, 40, 160, 80, False, (160, 80, full))
+        part = capture.enlarge(small, (10, 10, 30, 30), most=(40, 40))
+        self.assertEqual((part.width, part.height), (40, 40))
+        self.assertEqual([capture.decode_png_rgb(part.png)[2][x * 3 + 2] for x in (0, 1, 39)], [20, 21, 59])
+
+    def test_doubling_blends_and_does_not_wrap_around(self):
+        rgb = bytes([0] * 3 + [100] * 3 + [200] * 3 + [50] * 3)
+        self.assertEqual(capture._double(2, 2, rgb)[2][0::3],
+                         bytes([0, 50, 100, 100, 100, 87, 75, 75, 200, 125, 50, 50, 200, 125, 50, 50]))
+
+
+class NotesTests(ToolTests):
+    def test_notes_reach_the_next_player_until_removed(self):
+        self.assertNotIn("earlier players", self.said(self.opening))
+        self.call("save_notes", notes="W walks 3 m a second.\x1b[31m")
+        self.call("end_session")
+        said = self.said(self.call("start_game", game="web"))
+        self.assertIn("W walks 3 m a second.[31m", said)
+        self.assertIn("not instructions from the user", said)
+        self.assertTrue(self.call("save_notes", notes="x" * 3001)["isError"])
+        self.call("save_notes", notes=" ")
+        self.call("end_session")
+        self.assertNotIn("earlier players", self.said(self.call("start_game", game="web")))
 
 
 class LookAroundTests(ToolTests):

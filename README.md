@@ -172,6 +172,8 @@ use. Set `JOSHUA_GAMES` to keep it elsewhere.
 | `startup_ms` | `3000` | Time the game runs after its window appears, up to 120000. The server answers nothing else meanwhile. |
 | `max_width` | `1280` | Screenshots are scaled down to this width, from 160 to 7680. |
 | `degrees_per_100px` | none | [How far `mouse_move [100, 0]` turns the view](#turning-by-degrees), 0.1 to 360. |
+| `view_degrees` | `90` | [How wide the view is](#turning-by-degrees), left edge to right edge, 20 to 160. Makes `look_at` exact. Needs `degrees_per_100px`. |
+| `tilt_per_100px` | none | [How far `mouse_move [0, 100]` tilts the view down](#turning-by-degrees), 0.1 to 360, negative if it tilts up. Without it `look_at` only turns left and right. Needs `degrees_per_100px`. |
 | `ignore_areas` | `[]` | Up to 16 areas left out of the pause check and of `try_pause`, each `[x_from, y_from, x_to, y_to]` in screenshot pixels, ends included, as `try_pause` reports them: a frame counter or performance overlay. If the window size or `max_width` changes, so do the coordinates. |
 | `notes` | `""` | Controls and goals, shown to the agent. |
 
@@ -381,6 +383,8 @@ python -m http.server 8000 --bind 127.0.0.1
 | `keep_profile` | `false` | Keep the browser profile, and so saves in local storage, between sessions. Kept in `%LOCALAPPDATA%\Joshua\profiles` (on Linux, `~/.config/joshua/profiles`). |
 | `memory_mb` | `2048` | The browser is stopped if its processes use more, 256 to 65536. |
 | `degrees_per_100px` | none | [How far `mouse_move [100, 0]` turns the view](#turning-by-degrees), 0.1 to 360. |
+| `view_degrees` | `90` | [How wide the view is](#turning-by-degrees), left edge to right edge, 20 to 160. Makes `look_at` exact. Needs `degrees_per_100px`. |
+| `tilt_per_100px` | none | [How far `mouse_move [0, 100]` tilts the view down](#turning-by-degrees), 0.1 to 360, negative if it tilts up. Without it `look_at` only turns left and right. Needs `degrees_per_100px`. |
 | `notes` | `""` | Controls and goals, shown to the agent. |
 
 What to expect:
@@ -409,13 +413,17 @@ What to expect:
 | `look_around` | Turn left, right and back, and return the views left, ahead and right as one image. Needs [`degrees_per_100px`](#turning-by-degrees). |
 | `repause` | Press the pause key once more, when a toggle is out of step. Window games only. |
 | `try_pause` | For a window game listed with `"hold": "none"`: [find its pause settings](#adding-a-game). |
-| `look` | The latest screenshot again. |
+| `look` | The latest screenshot again, one of the last 20 by number, or a `region` of it enlarged. The game does not run. |
+| `save_notes` | Replace [the notes agents keep about a game](#notes-between-sessions). |
 | `end_session` | Let go (a frozen game is thawed, a paused one stays paused); optionally close a game this session started. |
 
 A segment is `{"ms": 300, "keys": ["up"], "buttons": ["left"], "mouse_to": [x, y],
-"mouse_move": [dx, dy], "turn": degrees}`; only `ms` is required. `mouse_to` uses screenshot
+"mouse_move": [dx, dy], "turn": degrees, "look_at": [x, y], "picture": true}`; only `ms` is required. `mouse_to` uses screenshot
 pixels, `mouse_move` is relative motion for camera control or a captured mouse,
-and `turn` is the same [in degrees](#turning-by-degrees).
+and `turn` is the same [in degrees](#turning-by-degrees). `look_at` turns the view
+to face a screenshot pixel, in the first segment only, since later ones no longer
+look at that screenshot. `"picture": true` takes a small picture as that segment
+ends, up to three a step, in place of the automatic strip.
 Each `step` also reports how much of the picture changed noticeably since the
 previous screenshot when comparable, helping detect blocked movement or ignored
 menu presses. Key names include letters, digits, `up`, `enter` (or `return`),
@@ -434,10 +442,25 @@ as a tiled wall passed slowly, could end a step that was getting somewhere.
 ### Turning by degrees
 
 If you know how far `mouse_move [100, 0]` turns the view right, give the game
-`"degrees_per_100px"`, and the agent gets `turn` and `look_around`. To measure
+`"degrees_per_100px"`, and the agent gets `turn`, `look_at` and `look_around`. To measure
 it, count how many of them make a full turn, and divide 360 by that. It changes
 with the game's mouse sensitivity, and games with mouse acceleration have no
 single value.
+
+`look_at` also needs the width of the view. It is taken to be 90 degrees until you
+give `"view_degrees"`; if it is really 75 to 105, aiming two or three times still
+gets there. To measure it, put something narrow in the middle of the screenshot,
+turn 20 degrees, and read how many pixels from the middle it is now. In a
+screenshot 1280 wide, the view is `2 * atan(640 * tan(20°) / pixels)`. Zooming or
+aiming down sights changes it.
+
+### Notes between sessions
+
+An agent can save up to 3000 characters about a game with `save_notes`: controls,
+distances, where things are. The next one to call `start_game` gets them, marked
+as an earlier player's words rather than yours. They are plain files in `notes/`,
+beside `games.json`; edit or delete them as you like. A wrong note misleads every
+later player until someone corrects it.
 
 ### Session records
 

@@ -51,7 +51,13 @@ models—across 2D, 3D, menu-heavy, real-time, turn-based, and browser games.
 - Seeing and stopping mid-step, `turn`, `look_around` and session records (2026-12-18;
   no commercial game yet): see [STATUS.md](STATUS.md).
 
+- `look_at`, pictures at chosen moments, zoom and earlier screenshots in `look`,
+  `save_notes` and the stuck notice (2026-12-18; no real game or other agent yet):
+  see [ARCHITECTURE.md](ARCHITECTURE.md#aiming-zooming-and-remembering).
+
 ### Optional Future Ideas (Hold Until Needed)
+- **Controllers the agent writes**, run during a step: the largest gain in the
+  published work, and the largest risk. The user's decision.
 - **Optional visual scaffolding (opt-in only):** Subtle center crosshair or
   pixel-ruler ticks if a game without a HUD crosshair struggles with `mouse_to`
   / `mouse_move` aiming.
