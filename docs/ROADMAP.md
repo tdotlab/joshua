@@ -49,7 +49,7 @@ models—across 2D, 3D, menu-heavy, real-time, turn-based, and browser games.
     landmarks before claiming completion.
 
 - Seeing and stopping mid-step, `turn`, `look_around` and session records (2026-12-18;
-  window games still need a live run): see [STATUS.md](STATUS.md).
+  no commercial game yet): see [STATUS.md](STATUS.md).
 
 ### Optional Future Ideas (Hold Until Needed)
 - **Optional visual scaffolding (opt-in only):** Subtle center crosshair or

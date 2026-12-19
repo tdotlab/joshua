@@ -12,11 +12,14 @@ has Playwright (the system Python does not).
 
 ## Verified
 
-- In headless Chromium only, 2026-12-18: the strip from during a step, ending a
+- On a real window, 2026-12-18: all 8 live tests passed (stdio and HTTP),
+  including the strip taken by screen copy while a real key was held, the blocked
+  stop at the edge of the test window and `look_around`. Run them with the system
+  Python: the `.venv` `pythonw.exe` starts the game in a second process, so
+  "the game opened no visible window" (all 8 failed that way).
+- Built 2026-12-18: the strip from during a step, ending a
   step when blocked, `turn` and `look_around` (games with `degrees_per_100px`),
-  and session records. No agent has played with them, and the window-game side
-  (pictures taken by screen copy while real input plays) is covered only by unit
-  tests with Windows replaced. The blocked check was tuned and then checked on
+  and session records. The blocked check was tuned and then checked on
   recorded benchmark walks; see [ARCHITECTURE.md](ARCHITECTURE.md).
 - From another machine, 2026-12-04: Hermes Agent on a Linux laptop, over
   Tailscale, listed all 7 tools.
@@ -297,8 +300,7 @@ has Playwright (the system Python does not).
 
 See [ROADMAP.md](ROADMAP.md) for the full 3-pillar plan and verification track.
 
-First, run `JOSHUA_LIVE=1` once the user agrees: the new pictures during a step have
-never been taken from a real window. Then measure `degrees_per_100px` in New Vegas
+First, measure `degrees_per_100px` in New Vegas
 (about 8.4 from earlier play) and offer it to the user for `games.json`.
 
 Benchmark next, all of it fresh since the colours were fixed: test a skill line telling the

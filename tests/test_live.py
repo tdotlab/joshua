@@ -134,6 +134,35 @@ class LiveTests(unittest.TestCase):
         self.assertFalse(error, text)
         self.assertIn("the game closed", text)
 
+    def test_a_long_step_shows_its_middle_and_stops_at_the_edge(self):
+        self.serve(holding={"hold": "pause_key", "pause_key": "p", "degrees_per_100px": 9})
+        error, text, _ = self.call("start_game", game="pausebox")
+        self.assertFalse(error, text)
+
+        # Pictures taken by screen copy while a real key is held.
+        error, text, images = self.call("step", segments=[{"ms": 800, "keys": ["right"]}])
+        self.assertFalse(error, text)
+        self.assertRegex(text, r"Input played for 8\d\d ms")  # real time
+        self.assertEqual(len(images), 2, text)  # the screenshot and the strip
+        self.assert_held()
+
+        # The box reaches the edge, where only the spinner still moves.
+        error, text, _ = self.call("step", segments=[{"ms": 8000, "keys": ["right"]}])
+        self.assertFalse(error, text)
+        self.assertIn("Joshua ended the input there", text)
+        self.assertEqual(self.state()["x"], 280)
+        self.assert_held()
+
+        # The ended key was released: the box goes the other way at once.
+        error, text, _ = self.call("step", segments=[{"ms": 400, "keys": ["left"]}])
+        self.assertFalse(error, text)
+        self.assertLess(self.state()["x"], 280)
+
+        error, text, images = self.call("look_around")
+        self.assertFalse(error, text)
+        self.assertEqual(len(images), 1, text)
+        self.assert_held()
+
     def test_finding_the_pause_key(self):
         self.serve(holding={"hold": "none"})
         error, text, _ = self.call("start_game", game="pausebox")
