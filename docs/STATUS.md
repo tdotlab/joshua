@@ -17,6 +17,12 @@ has Playwright (the system Python does not).
   stop at the edge of the test window and `look_around`. Run them with the system
   Python: the `.venv` `pythonw.exe` starts the game in a second process, so
   "the game opened no visible window" (all 8 failed that way).
+- With Claude Haiku (effort high) as the player, 2026-12-18: one run each of
+  `bench-doorway` bright and `look=dark`, with the skill, both grade 2 with no
+  wall bumps, in 12 and 13 Joshua calls. Both used `look_around` and `turn`.
+  Neither walked into a wall, so no player has yet met the blocked stop. The dark
+  run cleared the doorway by 0.06 of a unit. Two runs show the tools are usable
+  by a small model, not how often it succeeds.
 - Built 2026-12-18: the strip from during a step, ending a
   step when blocked, `turn` and `look_around` (games with `degrees_per_100px`),
   and session records. The blocked check was tuned and then checked on
