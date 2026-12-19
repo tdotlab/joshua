@@ -454,6 +454,11 @@ turn 20 degrees, and read how many pixels from the middle it is now. In a
 screenshot 1280 wide, the view is `2 * atan(640 * tan(20°) / pixels)`. Zooming or
 aiming down sights changes it.
 
+Measure both again after changing a game's field of view, by its settings or a
+mod: it changes the width of the view and can change the turn rate too. In
+Fallout: New Vegas, 100 pixels turn 8.4 degrees at a field of view of 75 and 5.73
+at 110, with the same mouse sensitivity.
+
 ### Notes between sessions
 
 An agent can save up to 3000 characters about a game with `save_notes`: controls,
