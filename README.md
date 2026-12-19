@@ -274,6 +274,11 @@ the game's clock stays sane because the game paused itself. The catches:
   two match; a pause screen that fades in is allowed a second to settle. If the
   picture is still changing after that, it warns the agent with where it
   changed, and the agent can call `repause` if the game itself is moving.
+- A game stays paused when a session ends. Joshua notes that in
+  `left-paused.json`, beside `games.json`, with a 128-pixel-wide picture of the
+  pause screen. The next session takes the game as paused only if it is the same
+  running process and still shows that picture; if it looks different, the agent
+  is told that the game was probably continued.
 - The pause key is only sent while the game is in front. If you take focus
   during a step, the game is left running and the agent is told.
 

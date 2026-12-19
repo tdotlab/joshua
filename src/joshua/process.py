@@ -115,6 +115,13 @@ class GameProcess:
             return False
         return api.WaitForSingleObject(self._handle, 0) != 0
 
+    def started(self):
+        """When the process began, as Windows counts it, or None. With the pid, it names this one for good."""
+        times = [w.FILETIME() for _ in range(4)]
+        if not self._handle or not api.GetProcessTimes(self._handle, *(ctypes.byref(t) for t in times)):
+            return None
+        return times[0].dwHighDateTime << 32 | times[0].dwLowDateTime
+
     def _change(self, kind):
         if not self._state_change:
             raise JoshuaError("this game is not held by freezing")

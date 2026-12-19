@@ -4,7 +4,7 @@ import math
 import time
 
 from . import JoshuaError
-from . import capture, hold, keyboard, process, timeline, trial, watch, window
+from . import capture, hold, keyboard, leftpaused, process, timeline, trial, watch, window
 from . import win32 as api
 from .result import Result
 
@@ -17,6 +17,10 @@ STEAM_POLL_SECONDS = 1
 
 # A pause screen may fade in: the picture has this long after pausing to hold still before a warning.
 STILL_WITHIN_MS = 1000
+
+CONTINUED = ("an earlier session left this game paused, but it does not show that pause screen now, so someone has"
+             " probably continued it and Joshua took it to be running. If this screenshot shows the game paused,"
+             " call repause.")
 
 
 def still_running(change):
@@ -38,6 +42,7 @@ class Session:
         self.launched = launched
         self.frame = None
         self._skip_change = False
+        self._paused_view = None  # a small picture of the game as last paused
         self.hwnd = None
         self.appeared = None  # when the window of a game started here first showed
         self.activity = keyboard.UserActivity()
@@ -86,7 +91,10 @@ class Session:
             if launched:
                 session.appeared = time.monotonic()
                 time.sleep(game.startup_ms / 1000)
+            doubt = None if launched else session._recall_pause()
             result = session.step([], settle_ms=settle_ms)
+            if doubt and result.state != "exited":
+                result.warning = " Also: ".join(filter(None, (doubt, result.warning)))
         except BaseException as error:
             # A launch that failed should not leave an orphaned game behind. A game that
             # came through Steam was slow to start and can be attached to, so it stays.
@@ -118,15 +126,47 @@ class Session:
             time.sleep(0.1)
         raise JoshuaError("the game opened no visible window")
 
+    def _recall_pause(self):
+        """For a game attached to: find out whether an earlier session left it paused.
+
+        Returns what to tell the agent if one did but the game looks different now, else None.
+        """
+        if self.hold.kind != "pause_key":
+            return None
+        left = leftpaused.read(self.process.pid, self.process.started())
+        if left is None:
+            return None
+        self._wait_until_idle()
+        self._focus()
+        time.sleep(FOCUS_SETTLE_SECONDS)
+        if not leftpaused.still_shown(left, self._glance(leftpaused.WIDTH)):
+            return CONTINUED
+        self.hold.repaused()
+        return None
+
+    def _note_pause(self):
+        """Leave word for the next session of whether the game is paused, and how that looks."""
+        if self.hold.kind != "pause_key":
+            return
+        paused = self.hold.state() == "paused"
+        if paused:
+            self._paused_view = self._glance(leftpaused.WIDTH) or self._paused_view
+        leftpaused.write(self.process.pid, self.process.started(), self._paused_view if paused else None)
+
+    def _leave_open(self):
+        """Let go of a game that stays open, and say how it was left."""
+        self._note_pause()  # again: a pause screen that fades in has settled by now
+        self.process.close()
+        return self.hold.letting_go()
+
     def close(self, close_game=False):
         """Let go of the game, leaving it running (or paused) unless asked to close it."""
         if not self.process.alive():
             self.process.close()
             return "the game had already exited"
         if close_game and not self.launched:
-            self.process.close()
             return ("the game was already running when this session began, so it was left open:"
-                    f" {self.hold.letting_go()}")
+                    f" {self._leave_open()}")
         if close_game:
             self.process.thaw()
             if self.hwnd:
@@ -139,8 +179,7 @@ class Session:
                 self.process.terminate()
             self.process.close()
             return "the game was forced to close" if forced else "the game closed"
-        self.process.close()
-        return self.hold.letting_go()
+        return self._leave_open()
 
     # -- playing ---------------------------------------------------------------
 
@@ -252,6 +291,7 @@ class Session:
             warning, newer = self._check_still(frame)
             if newer:
                 frame = newer
+        self._note_pause()
         skip_change, self._skip_change = self._skip_change, False
         changed = (capture.visual_change(previous, frame, self.game.ignore_areas)
                    if previous and frame and not skip_change else None)
@@ -296,6 +336,7 @@ class Session:
         if not hidden and not warning:
             warning, newer = self._check_still(frame)
             frame = newer or frame
+        self._note_pause()
         if self.hold.capture_first and frame is not None:
             # repause saves the pause menu in self.frame, so the next live step must not diff against it.
             self._skip_change = True

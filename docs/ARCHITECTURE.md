@@ -180,7 +180,19 @@ Three strategies with the same `wake` / `resume` / `hold` shape.
 change that belief, so its own presses can never invert the state. What it cannot
 know is the game's real state: a game paused by the user before attaching is
 resumed by the first press. The picture comparison in step 10 catches that, and
-`repause` presses the key once more without changing the belief. A key press that
+`repause` presses the key once more without changing the belief.
+
+The belief outlives the session (`leftpaused.py`). At every pause, and again when
+letting go of the game, the process id, its start time and a 128-pixel-wide
+picture of the pause screen are written beside `games.json`: in a file, because
+the next session is often in another Joshua process, and at every pause, because
+the server may be killed. A session that attaches starts out believing the game
+is paused if the process matches and at most 0.1% of the picture differs. The
+picture is needed because the user may have continued the game in between. If it
+differs, the game is taken to be running and the agent is warned, so a wrong
+guess is at least not silent.
+
+A key press that
 was interrupted after the key went down is counted as having happened, and the
 agent is told it may not have registered. The game process is opened without the
 right to suspend it.

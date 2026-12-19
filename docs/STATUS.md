@@ -35,9 +35,12 @@ has Playwright (the system Python does not).
     it took for a bar, and its F5 was lost as above. The quicksave location
     (`Goodsprings Home`) is the grade. No blocked stop fired; Haiku said it ran
     into fences, which was not confirmed.
-  - A new session attaching to a game an earlier session left paused assumes it
-    is running, so the pause toggle starts inverted (F5 lost 6 times in 6 until
-    `repause`). This entry has `check_pause` off, so nothing warned.
+  - A new session attaching to a game an earlier session left paused assumed it
+    was running, so the pause toggle started inverted (F5 lost 6 times in 6
+    until `repause`), and with `check_pause` off nothing warned. Fixed since:
+    Joshua now notes a paused game and recognizes its pause screen. In this
+    run's saved screenshots, unchanged pause screens differed by 0.00% and the
+    running game by 79%. Tested on the stand-in window, not yet in New Vegas.
 - Built 2026-12-18: the strip from during a step, ending a
   step when blocked, `turn` and `look_around` (games with `degrees_per_100px`),
   and session records. The blocked check was tuned and then checked on

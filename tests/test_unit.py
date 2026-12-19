@@ -17,7 +17,7 @@ import support
 
 if support.sys.platform != "win32":
     raise unittest.SkipTest("the Windows backend; its tests need Windows")
-from joshua import JoshuaError, capture, config, hold, keyboard, process, timeline, trial, window
+from joshua import JoshuaError, capture, config, hold, keyboard, leftpaused, process, timeline, trial, watch, window
 from joshua import session as session_module
 from joshua.lock import PlayerLock
 from joshua.server import Server
@@ -689,6 +689,134 @@ class PauseHoldTests(unittest.TestCase):
             pause.check(timeline.parse([{"ms": 100, "keys": ["p", "shift", "up"]}]))
 
 
+real_note_path = leftpaused.path
+
+
+def setUpModule():
+    """No test may touch the user's own note of which game is paused."""
+    temporary = tempfile.TemporaryDirectory()
+    unittest.addModuleCleanup(temporary.cleanup)
+    patcher = mock.patch.object(leftpaused, "path", lambda: Path(temporary.name) / "left-paused.json")
+    patcher.start()
+    unittest.addModuleCleanup(patcher.stop)
+
+
+class LeftPausedTests(unittest.TestCase):
+    """One session after another on a game whose pause key is a toggle, with only Windows replaced."""
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.paused, self.presses, self.started, self.shown = False, 0, 1000, True
+        self.proc = mock.Mock(pid=7)
+        self.proc.alive.return_value = True
+        self.proc.started.side_effect = lambda: self.started
+
+        def press(session, keys, ms):
+            self.paused, self.presses = not self.paused, self.presses + 1
+            return True, None
+
+        def glance(session, width):
+            return watch.Picture(16, 9, (b"\x20" if self.paused else b"\xc0") * (16 * 9 * 3)) if self.shown else None
+
+        for target, name, value in (
+                (leftpaused, "path", lambda: Path(temporary.name) / "left-paused.json"),
+                (process, "find_running", lambda _: [7]),
+                (process, "GameProcess", lambda pid, freezable: self.proc),
+                (window, "find", lambda *_: 1),
+                (window, "is_foreground", lambda _: True),
+                (session_module, "FOCUS_SETTLE_SECONDS", 0),
+                (session_module, "COMPOSE_SECONDS", 0),
+                (Session, "_covered", lambda _: None),
+                (Session, "_press", press),
+                (Session, "_glance", glance),
+                (Session, "_photograph", lambda _, keep=True: (frame(b"same"), None))):
+            patcher = mock.patch.object(target, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def attach(self, **settings):
+        settings = {"hold": "pause_key", "pause_key": ("esc",), "pause_ms": 20, "capture": "before_pause",
+                    "check_pause": False, **settings}
+        toy = config.Game("toy", Path(sys.executable), **settings)
+        return Session.start(toy, settle_ms=0)
+
+    def test_the_next_session_knows_the_game_was_left_paused(self):
+        session, _ = self.attach()
+        self.assertTrue(self.paused)
+        self.assertIn("left paused", session.close())
+        self.presses = 0
+        session, result = self.attach()
+        self.assertTrue(self.paused, "the pause key was pressed out of step")
+        self.assertEqual((self.presses, result.state, result.warning), (2, "paused", None))
+        # And again, through the close that was asked for but refused.
+        self.assertIn("left paused", session.close(close_game=True))
+        self.attach()
+        self.assertTrue(self.paused)
+
+    def test_a_session_that_was_killed_still_left_word(self):
+        self.attach()  # and never closed
+        _, result = self.attach()
+        self.assertTrue(self.paused)
+        self.assertIsNone(result.warning)
+
+    def test_the_note_lies_beside_games_json(self):
+        with mock.patch.dict(os.environ, {"JOSHUA_GAMES": str(Path("somewhere") / "games.json")}):
+            self.assertEqual(real_note_path(), Path("somewhere") / "left-paused.json")
+
+    def test_a_game_continued_in_between_is_taken_to_be_running(self):
+        session, _ = self.attach()
+        session.close()
+        self.paused = False  # the user pressed Esc and played on
+        _, result = self.attach()
+        self.assertTrue(self.paused)
+        self.assertIn("earlier session left this game paused", result.warning)
+
+    def test_a_doubt_does_not_hide_another_warning(self):
+        session, _ = self.attach()
+        session.close()
+        self.paused = False
+        with mock.patch.object(Session, "_check_still", lambda *_: ("it moved", None)):
+            _, result = self.attach()
+        self.assertIn("call repause. Also: it moved", result.warning)
+
+    def test_another_process_with_the_same_id_is_not_mistaken_for_it(self):
+        session, _ = self.attach()
+        session.close()
+        self.paused, self.started = False, 2000
+        _, result = self.attach()
+        self.assertTrue(self.paused)
+        self.assertIsNone(result.warning)
+
+    def test_the_pause_screen_seen_during_play_is_used_if_the_game_is_covered_at_the_end(self):
+        session, _ = self.attach()
+        self.shown = False
+        session.close()
+        self.shown = True
+        self.attach()
+        self.assertTrue(self.paused)
+
+    def test_a_game_left_running_leaves_no_note(self):
+        session, _ = self.attach()
+        session.close()
+        self.assertTrue(leftpaused.path().exists())
+        session, _ = self.attach()
+        session.hold.paused = False
+        session.close()
+        self.assertFalse(leftpaused.path().exists())
+
+    def test_a_damaged_or_unwritable_note_is_only_lost(self):
+        session, _ = self.attach()
+        session.close()
+        for damage in ("", "[]", '{"pid": 7, "started": 1000}',
+                       '{"pid": 7, "started": 1000, "width": 16, "height": 9, "rgb": "eJw="}'):
+            leftpaused.path().write_text(damage, encoding="utf-8")
+            self.assertIsNone(leftpaused.read(7, 1000), damage)
+        with mock.patch.object(leftpaused.os, "replace", side_effect=OSError("no")), \
+                mock.patch.object(sys, "stderr", io.StringIO()):
+            self.assertIn("left paused", session.close())
+
+
 class FreezeHoldTests(unittest.TestCase):
     def test_a_freeze_that_fails_is_a_warning_not_a_lost_step(self):
         # Like a pause that did not happen: the step keeps its picture and says the game is running.
@@ -997,6 +1125,11 @@ class ProcessTests(unittest.TestCase):
         own = process.GameProcess(os.getpid(), freezable=False)
         try:
             self.assertTrue(own.alive())
+            self.assertGreater(own.started(), 0)
+            again = process.GameProcess(os.getpid(), freezable=False)
+            self.assertEqual(again.started(), own.started())
+            again.close()
+            self.assertIsNone(again.started())
             with self.assertRaisesRegex(JoshuaError, "not held by freezing"):
                 own.freeze()
         finally:

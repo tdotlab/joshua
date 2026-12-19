@@ -13,7 +13,7 @@ Read [README.md](README.md), then [docs/STATUS.md](docs/STATUS.md).
   (pause key / freeze / none), `trial` (finding a game's pause key), `process`
   (launch, freeze), `window`, `keyboard`, `capture`, `timeline`, `config`,
   `win32` (all ctypes declarations), `watch` (pictures from during a step, the blocked check, look around),
-  `journal` (session records on disk), `result` (what a turn returns), `browser`
+  `journal` (session records on disk), `leftpaused` (whether the last session left a game paused), `result` (what a turn returns), `browser`
   (browser games), `proctree` (process tree and memory, Windows and Linux)
 - `tests/`: `test_unit.py`, `test_network.py`, `test_browser.py`,
   `test_server.py` and `test_watch.py` are safe (the first two skip off Windows); `test_live.py` plays `pausebox.py` with real

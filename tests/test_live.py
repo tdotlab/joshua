@@ -71,6 +71,12 @@ class LiveTests(unittest.TestCase):
         self.server.wait(15)
         self.server.stdout.close()
 
+    def kill_server(self):
+        self.server.kill()
+        self.server.wait(15)
+        self.server.stdin.close()
+        self.server.stdout.close()
+
     def rpc(self, method, params):
         self.number += 1
         message = {"jsonrpc": "2.0", "id": self.number, "method": method, "params": params}
@@ -214,6 +220,42 @@ class LiveTests(unittest.TestCase):
         self.assertFalse(error, text)
         self.assertIn("left paused", text)
 
+    def test_a_new_server_knows_whether_the_game_was_left_paused(self):
+        self.serve()
+        error, text, _ = self.call("start_game", game="pausebox")
+        self.assertFalse(error, text)
+        self.stop_server()  # without end_session, as when the client quits
+        self.assertTrue(self.state()["paused"])
+
+        self.serve()
+        toggles = self.state()["toggles"]
+        error, text, _ = self.call("start_game", game="pausebox")
+        self.assertFalse(error, text)
+        self.assertNotIn("Warning", text)
+        self.assertEqual(self.state()["toggles"], toggles + 2)
+        self.assert_held()
+        self.kill_server()  # with no chance to tidy up
+
+        self.serve()
+        toggles = self.state()["toggles"]
+        error, text, _ = self.call("start_game", game="pausebox")
+        self.assertFalse(error, text)
+        self.assertNotIn("Warning", text)
+        self.assertEqual(self.state()["toggles"], toggles + 2)
+        self.call("end_session")
+
+        # Someone plays on in between.
+        self.write_games({"hold": "none"})
+        self.call("start_game", game="pausebox")
+        self.call("step", segments=[{"ms": 100, "keys": ["p"]}, {"ms": 300}])
+        self.call("end_session")
+        self.assertFalse(self.state()["paused"])
+        self.write_games({"hold": "pause_key", "pause_key": "p"})
+        error, text, _ = self.call("start_game", game="pausebox")
+        self.assertFalse(error, text)
+        self.assertIn("earlier session left this game paused", text)
+        self.assert_held()
+
 
 class NetworkLiveTests(LiveTests):
     """The same games played through the network server, over loopback."""
@@ -234,10 +276,12 @@ class NetworkLiveTests(LiveTests):
         self.headers = {"Content-Type": "application/json",
                         "Authorization": f"Bearer {token_file.read_text().strip()}"}
 
-    def stop_server(self):
+    def kill_server(self):
         self.server.kill()
         self.server.wait(15)
         self.server.stdout.close()
+
+    stop_server = kill_server
 
     def rpc(self, method, params):
         self.number += 1
