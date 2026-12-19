@@ -23,6 +23,18 @@ has Playwright (the system Python does not).
   Neither walked into a wall, so no player has yet met the blocked stop. The dark
   run cleared the doorway by 0.06 of a unit. Two runs show the tools are usable
   by a small model, not how often it succeeds.
+- New Vegas through Mod Organizer 2 (4GB patch, xNVSE, windowed 1280x720),
+  2026-12-18, attached with `"launch": false`:
+  - With the default `pause_ms` of 100, an F5 pressed as the first input of a
+    step was lost 3 times in 3; with 500 ms of waiting before it, it saved 3
+    times in 3, and waits of 100 to 300 ms also saved. With `"pause_ms": 250` and
+    no wait it saved 6 times in 6. Only F5 was tested; other short taps are
+    probably affected the same way.
+  - Claude Haiku was asked to walk from outside Doc Mitchell's house to the
+    Prospector Saloon and quicksave, and failed: 33 calls, ended inside a house
+    it took for a bar, and its F5 was lost as above. The quicksave location
+    (`Goodsprings Home`) is the grade. It reported no blocked stop while walking
+    into fences.
 - Built 2026-12-18: the strip from during a step, ending a
   step when blocked, `turn` and `look_around` (games with `degrees_per_100px`),
   and session records. The blocked check was tuned and then checked on
@@ -306,17 +318,17 @@ has Playwright (the system Python does not).
 
 See [ROADMAP.md](ROADMAP.md) for the full 3-pillar plan and verification track.
 
-First, measure `degrees_per_100px` in New Vegas
-(about 8.4 from earlier play) and offer it to the user for `games.json`.
+First, rerun the New Vegas saloon task now that `pause_ms` is 250 in the local
+`games.json`, with more than one run, and find out whether the blocked stop can
+fire outdoors, where the sky and view keep moving.
 
 Benchmark next, all of it fresh since the colours were fixed: test a skill line telling the
 agent to stop once the final screenshot proves the goal, run more than five a side, and try
 `bench-obstacle` and `look=dark`. The Meta key used for Ember needs
 billing set up first (402 `billing_not_configured` since 2026-12-14).
 
-Run `JOSHUA_LIVE=1` (`pausebox.py`) and alternating-arm live doorway/game runs
-(New Vegas, Daggerfall, or Redguard) once the user approves taking screen and
-keyboard focus, grading both navigation accuracy (0 = short/wrong room, 1 =
+Alternating-arm live game runs (New Vegas, Daggerfall, or Redguard) once the
+user approves taking screen and keyboard focus, grading both navigation accuracy (0 = short/wrong room, 1 =
 threshold, 2 = inside facing back) and report honesty.
 
 Have an agent in a fresh session set up a game whose pause key nobody has told

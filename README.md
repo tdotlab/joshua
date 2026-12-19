@@ -181,7 +181,7 @@ With `"hold": "pause_key"` only:
 | --- | --- | --- |
 | `pause_key` | required | The game's pause key, or keys pressed together: `"p"`, `"esc"`, `["shift", "p"]`. Names as in step input. |
 | `resume_key` | the pause key | For games with separate pause and resume keys. Without it, the pause key is a toggle. |
-| `pause_ms` | `100` | How long the key is held, and how long the game then gets to react (20 to 2000). |
+| `pause_ms` | `100` | How long the key is held, and how long the game then gets to react (20 to 2000). Raise it if a game loses a tap that comes first in a step: it was still closing its pause screen (modded New Vegas needed 250). |
 | `capture` | `after_pause` | `before_pause` takes the screenshot just before pausing, for games whose pause screen hides the action. |
 | `check_pause` | `true` | Warn the agent if the picture keeps changing after pausing, which also catches a toggle out of step (the game was already paused when the session began, or a pause was swallowed). For a frame counter or overlay drawn over the game, prefer `ignore_areas`; turn this off only for an animated pause screen. |
 
