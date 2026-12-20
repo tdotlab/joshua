@@ -4,6 +4,7 @@ import argparse
 import functools
 import http.server
 import json
+import os
 import sys
 import threading
 from datetime import datetime, timezone
@@ -25,7 +26,12 @@ class BenchmarkState:
         recorded["recorded_at"] = datetime.now(timezone.utc).isoformat()
         with self._lock:
             self.latest = recorded
-            LAST_RUN.write_text(json.dumps(recorded, indent=2) + "\n", encoding="utf-8")
+            tmp = LAST_RUN.with_name(f".last_run.{os.getpid()}.{threading.get_ident()}.tmp")
+            try:
+                tmp.write_text(json.dumps(recorded, indent=2) + "\n", encoding="utf-8")
+                os.replace(tmp, LAST_RUN)
+            finally:
+                tmp.unlink(missing_ok=True)
             summary = (recorded.get("scenario"), recorded.get("room"), recorded.get("grade"),
                        recorded.get("cleared_doorway"), recorded.get("facing_back"),
                        recorded.get("wall_bumps"))

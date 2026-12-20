@@ -8,6 +8,7 @@ import math
 import os
 import tempfile
 import unittest
+import zlib
 from pathlib import Path
 from unittest import mock
 
@@ -499,6 +500,183 @@ class JournalTests(ToolTests):
             self.assertEqual(journal.from_environment().folder, Path("elsewhere"))
         with mock.patch.dict(os.environ, {"JOSHUA_LOG": "", "JOSHUA_GAMES": str(Path("some") / "games.json")}):
             self.assertEqual(journal.from_environment().folder, Path("some") / "sessions")
+
+
+class RegionTriggerTests(ToolTests):
+    def setUp(self):
+        super().setUp()
+        self.server.session.frame = capture.Frame(
+            capture.encode_rgb(320, 180, bytes(320 * 180 * 3)), 320, 180, 320, 180, False
+        )
+
+    def test_watcher_ends_when_watched_region_changes(self):
+        # 20x10 sample pictures; screenshot size is 200x100 (10x scale).
+        # Watch bottom-right quadrant: [100, 50, 200, 100] -> sample box [10, 5, 20, 10].
+        base = bytearray(WIDE * HIGH * 3)
+        changed_outside = bytearray(base)
+        for y in range(5):
+            for x in range(10):
+                i = (y * WIDE + x) * 3
+                changed_outside[i:i + 3] = b"\xff\xff\xff"
+        changed_inside = bytearray(changed_outside)
+        for y in range(5, 10):
+            for x in range(10, 20):
+                i = (y * WIDE + x) * 3
+                changed_inside[i:i + 3] = b"\xff\xff\xff"
+
+        shots = iter([
+            watch.Picture(WIDE, HIGH, bytes(base)),
+            watch.Picture(WIDE, HIGH, bytes(changed_outside)),
+            watch.Picture(WIDE, HIGH, bytes(changed_outside)),
+            watch.Picture(WIDE, HIGH, bytes(changed_inside)),
+        ])
+        watcher = watch.Watcher(stop_when_blocked=False, stop_on_change=((100, 50, 200, 100), (200, 100), 5.0))
+        watcher.begin(lambda width: next(shots))
+        seg = timeline.Segment(ms=1000, keys=("w",))
+        ended = next((at for at in range(0, 1001, 200) if watcher(0, seg, at)), None)
+        self.assertEqual(ended, 600)
+        self.assertIn("[100, 50, 200, 100]", watcher.triggered)
+        self.assertIsNone(watcher.blocked)
+
+    def test_step_stop_on_change_works_on_short_step_and_reports_reason(self):
+        shots = iter([picture(0, base=0), picture(100, shade=220, base=0)])
+        self.server.session.view = lambda heading: next(shots, picture(100, shade=220, base=0))
+        reply = self.call("step", segments=[{"ms": 400, "keys": ["w"]}],
+                          stop_on_change={"region": [0, 0, 320, 180], "threshold": 5})
+        self.assertFalse(reply["isError"])
+        said = self.said(reply)
+        self.assertIn("ended the input early", said)
+        self.assertIn("changed by", said)
+
+    def test_step_stop_on_change_validation(self):
+        for bad in (
+            "not-a-dict",
+            {},
+            {"region": [0, 0, 5, 5]},
+            {"region": [0, 0, 40, 40], "threshold": 0},
+            {"region": [0, 0, 40, 40], "threshold": True},
+            {"region": [0, 0, 40, 40], "extra": 1},
+        ):
+            self.assertTrue(self.call("step", segments=[{"ms": 400}], stop_on_change=bad)["isError"])
+
+
+class GridOverlayTests(ToolTests):
+    def setUp(self):
+        super().setUp()
+        self.server.session.frame = capture.Frame(
+            capture.encode_rgb(320, 180, bytes(320 * 180 * 3)), 320, 180, 320, 180, False
+        )
+
+    def test_look_with_grid_overlays_without_mutating_cached_frame(self):
+        before_png = self.server.session.frame.png
+        reply = self.call("look", grid=True)
+        self.assertFalse(reply["isError"])
+        self.assertIn("Coordinate grid overlaid", self.said(reply))
+        returned_png = base64.b64decode(reply["content"][1]["data"])
+        self.assertNotEqual(returned_png, before_png)
+        self.assertEqual(self.server.session.frame.png, before_png)
+        decoded = capture.decode_png_rgb(returned_png)
+        self.assertIsNotNone(decoded)
+        self.assertEqual(decoded[:2], (320, 180))
+
+    def test_look_region_with_grid(self):
+        reply = self.call("look", region=[50, 40, 150, 120], grid=True)
+        self.assertFalse(reply["isError"])
+        self.assertIn("whole-screenshot pixels", self.said(reply))
+
+    def test_look_rejects_non_boolean_grid(self):
+        self.assertTrue(self.call("look", grid="yes")["isError"])
+
+
+
+
+class SwarmUpgradeTests(ToolTests):
+    def test_timeline_scroll_type_text_and_alt_enter(self):
+        segs = timeline.parse([
+            {"ms": 120, "scroll": [0, -3]},
+            {"ms": 120, "scroll": [1, -2]},
+            {"ms": 150, "type_text": "hello world\t1\n"},
+        ])
+        self.assertEqual(segs[0].scroll, (0, -3))
+        self.assertEqual(segs[1].scroll, (1, -2))
+        self.assertEqual(segs[2].type_text, "hello world\t1\n")
+
+        with self.assertRaises(JoshuaError):
+            timeline.parse([{"ms": 100, "keys": ["alt", "enter"]}])
+        with self.assertRaises(JoshuaError):
+            timeline.parse([{"ms": 100, "type_text": "bad\x00char"}])
+        with self.assertRaises(JoshuaError):
+            timeline.parse([{"ms": 100, "type_text": "x" * (timeline.MAX_TEXT + 1)}])
+        with self.assertRaises(JoshuaError):
+            timeline.parse([{"ms": 100, "scroll": "down"}])
+
+    def test_network_allows_ipv4_mapped_ipv6_loopback(self):
+        from joshua import network
+        self.assertTrue(network.allowed_address("::ffff:127.0.0.1"))
+        self.assertFalse(network.allowed_address("::ffff:8.8.8.8"))
+
+    def test_notes_append_and_backup(self):
+        from joshua import config, notes
+        game = config.BrowserGame(name="demo", url="http://127.0.0.1:8000")
+        with tempfile.TemporaryDirectory() as root:
+            cfg = Path(root) / "nested" / "games.json"
+            with mock.patch.object(notes.config, "config_path", return_value=cfg):
+                notes.write(game, "first line")
+                self.assertEqual(notes.read(game), "first line")
+                notes.write(game, "second line", mode="append")
+                saved = notes.read(game)
+                self.assertIn("first line", saved)
+                self.assertIn("second line", saved)
+                notes.write(game, "replaced", mode="replace")
+                self.assertEqual(notes.read(game), "replaced")
+                bak = notes.path(game).with_suffix(".md.bak")
+                self.assertTrue(bak.is_file())
+                self.assertIn("second line", bak.read_text(encoding="utf-8"))
+
+    def test_leftpaused_roundtrip_and_bomb_rejection(self):
+        from joshua import leftpaused
+        with tempfile.TemporaryDirectory() as root:
+            cfg = Path(root) / "games.json"
+            pic = watch.Picture(4, 4, bytes([10, 20, 30] * 16))
+            with mock.patch.object(leftpaused.config, "config_path", return_value=cfg):
+                leftpaused.write(1234, 999, pic)
+                loaded = leftpaused.read(1234, 999)
+                self.assertIsNotNone(loaded)
+                self.assertEqual(loaded.rgb, pic.rgb)
+                bomb = base64.b64encode(zlib.compress(b"\x00" * (4 * 4 * 3 + 100))).decode("ascii")
+                leftpaused.path().write_text(json.dumps({
+                    "pid": 1234, "started": 999, "width": 4, "height": 4, "rgb": bomb
+                }), encoding="utf-8")
+                self.assertIsNone(leftpaused.read(1234, 999))
+
+    def test_look_around_marks_current_and_stuck_catches_repeat_loop(self):
+        self.server._current = False
+        reply = self.call("look_around", angle=45)
+        self.assertFalse(reply["isError"])
+        self.assertTrue(self.server._current)
+
+        same = capture.Frame(capture.encode_rgb(80, 40, bytes(80 * 40 * 3)), 80, 40, 80, 40, False)
+        self.server.session.frame = same
+        for _ in range(3):
+            res = self.call("step", segments=[{"ms": 100, "keys": ["e"]}])
+        self.assertIn("same action", self.said(res))
+
+    def test_capture_difference_handles_filtered_pngs(self):
+        import struct
+        def make_sub_filtered_png(w, h, r, g, b):
+            row = bytes([1, r, g, b]) + bytes((w - 1) * 3)
+            raw = row * h
+            def chunk(kind, data):
+                return struct.pack("!I", len(data)) + kind + data + struct.pack("!I", zlib.crc32(kind + data) & 0xffffffff)
+            ihdr = struct.pack("!IIBBBBB", w, h, 8, 2, 0, 0, 0)
+            return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b"")
+        fa = capture.Frame(make_sub_filtered_png(16, 8, 10, 10, 10), 16, 8, 16, 8, False)
+        fb = capture.Frame(make_sub_filtered_png(16, 8, 220, 220, 220), 16, 8, 16, 8, False)
+        diff = capture.difference(fa, fb)
+        self.assertIsNotNone(diff)
+        self.assertEqual(diff.pixels, 128)
+        self.assertEqual(diff.total, 128)
+        self.assertEqual(diff.box, (0, 0, 16, 8))
 
 
 if __name__ == "__main__":

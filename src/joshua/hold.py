@@ -45,10 +45,16 @@ class Pause(_Timed):
         # A game that was just started or attached to is assumed to be running.
         self.paused = False
 
+    _CANON_MOD = {"rightctrl": "ctrl", "rightalt": "alt", "rightshift": "shift"}
+
+    def _canon(self, keys):
+        return {self._CANON_MOD.get(k, k) for k in keys}
+
     def check(self, segments):
         for index, segment in enumerate(segments):
+            held = self._canon(segment.keys)
             for chord in {self.pause_keys, self.resume_keys}:
-                if set(chord) <= set(segment.keys):
+                if self._canon(chord) <= held:
                     raise JoshuaError(
                         f"segment {index} presses {'+'.join(chord)}, which Joshua uses to pause and resume"
                         " this game, so it was refused. If the game needs that key for something else, the"

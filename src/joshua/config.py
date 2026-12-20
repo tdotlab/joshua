@@ -272,7 +272,7 @@ def load(path=None):
 
     def resolve(value):
         expanded = Path(os.path.expandvars(value))
-        return expanded if expanded.is_absolute() else (path.parent / expanded).resolve()
+        return expanded.resolve() if expanded.is_absolute() else (path.parent / expanded).resolve()
 
     games = {}
     known = set(Game.__dataclass_fields__) - {"name"}

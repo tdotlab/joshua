@@ -33,6 +33,8 @@ def allowed_address(address):
         ip = ipaddress.ip_address(address)
     except ValueError:
         return False
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped:
+        ip = ip.ipv4_mapped
     return ip.is_loopback or any(ip in network for network in TAILNET)
 
 
@@ -80,7 +82,25 @@ class NetworkServer(ThreadingHTTPServer):
         self.token = token.encode("ascii")
         self.clients = {}  # session ids, least recently heard from first
         self._clients_lock = threading.Lock()
+        self._active = threading.BoundedSemaphore(MAX_CLIENTS * 2)
         super().__init__(address, _Handler)
+
+    def process_request(self, request, client_address):
+        # Reserve before creating a worker, not inside an unbounded worker thread.
+        if not self._active.acquire(blocking=False):
+            self.shutdown_request(request)
+            return
+        try:
+            super().process_request(request, client_address)
+        except BaseException:
+            self._active.release()
+            raise
+
+    def process_request_thread(self, request, client_address):
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self._active.release()
 
     def server_bind(self):
         if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
@@ -122,7 +142,22 @@ class _Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     server_version = "joshua"
     sys_version = ""
-    timeout = 30
+    timeout = 5  # total time to receive one complete request, not per-byte idle time
+
+    def setup(self):
+        super().setup()
+        def expire():
+            try:
+                self.connection.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+        self._deadline = threading.Timer(self.timeout, expire)
+        self._deadline.daemon = True
+        self._deadline.start()
+
+    def finish(self):
+        self._deadline.cancel()
+        super().finish()
 
     def do_POST(self):
         self._answer()
@@ -144,8 +179,8 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         for name, value in headers:
             self.send_header(name, value)
-        if status >= 400:
-            self.send_header("Connection", "close")  # the request may not have been read to its end
+        self.send_header("Connection", "close")  # no idle keep-alive worker after a reply
+        self.close_connection = True
         self.end_headers()
         if self.command != "HEAD":
             self.wfile.write(body)
@@ -154,22 +189,43 @@ class _Handler(BaseHTTPRequestHandler):
         self._reply(status, {"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": message}},
                     headers)
 
+    def _refuse_before_body(self, status, message, length, headers=()):
+        self._refuse(status, message, headers)
+        # Reply first, then consume only a safely framed, bounded body. Closing a
+        # socket with unread data can discard the reply on Windows. The original
+        # absolute request deadline still limits this drain, even for slow senders.
+        digits = length.lstrip("0") or "0"
+        if len(digits) <= len(str(MAX_BODY)) and int(digits) <= MAX_BODY:
+            remaining = int(digits)
+            while remaining:
+                chunk = self.rfile.read(min(remaining, 65536))
+                if not chunk:
+                    break
+                remaining -= len(chunk)
+
     def _answer(self):
-        # The body is read first: closing a connection with unread data can lose the reply on Windows.
         if self.headers.get("Transfer-Encoding"):
             return self._refuse(411, "send a Content-Length")
-        length = self.headers.get("Content-Length", "0")
+        lengths = self.headers.get_all("Content-Length") or []
+        if len(lengths) > 1:
+            return self._refuse(400, "duplicate Content-Length")
+        length = lengths[0] if lengths else "0"
         if not (length.isascii() and length.isdigit()):
             return self._refuse(400, "bad Content-Length")
-        if int(length) > MAX_BODY:
-            return self._refuse(413, "request too large")
-        body = self.rfile.read(int(length))
         if self.headers.get("Origin") is not None:
-            return self._refuse(403, "requests from web pages are not accepted")
+            return self._refuse_before_body(403, "requests from web pages are not accepted", length)
         scheme, _, token = self.headers.get("Authorization", "").partition(" ")
         if scheme.lower() != "bearer" or not hmac.compare_digest(token.strip().encode("utf-8"), self.server.token):
             print(f"joshua: refused {self.client_address[0]}: missing or wrong token", file=sys.stderr)
-            return self._refuse(401, "missing or wrong token", [("WWW-Authenticate", "Bearer")])
+            return self._refuse_before_body(401, "missing or wrong token", length,
+                                            [("WWW-Authenticate", "Bearer")])
+        if int(length) > MAX_BODY:
+            return self._refuse(413, "request too large")
+        body = self.rfile.read(int(length))
+        self._deadline.cancel()  # player operations may legitimately take longer
+        if len(body) != int(length):
+            self.close_connection = True
+            return
         if self.path != ENDPOINT:
             return self._refuse(404, f"the endpoint is {ENDPOINT}")
         if self.command == "POST":

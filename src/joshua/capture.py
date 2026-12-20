@@ -301,6 +301,132 @@ def rgb_visual_change(old_rgb, new_rgb, width, height, ignore=(), threshold=NOTI
     return _scan_rgb_change(old_rgb, new_rgb, width, height, width * 3, 0, boxes, threshold)
 
 
+def rgb_region_change(old_rgb, new_rgb, width, height, region, threshold=NOTICEABLE_DELTA):
+    """Share (0 to 100) of pixels inside region (left, top, right, bottom) that changed by >= threshold."""
+    if old_rgb == new_rgb:
+        return 0.0
+    left, top, right, bottom = region
+    left, top = max(0, left), max(0, top)
+    right, bottom = min(width, right), min(height, bottom)
+    if left >= right or top >= bottom:
+        return 0.0
+    area = (right - left) * (bottom - top)
+    step = 1 if area <= 16384 else 2
+    stride = width * 3
+    xs = range(left, right, step)
+    row_count = len(xs)
+    total = moved = 0
+    for y in range(top, bottom, step):
+        base = y * stride
+        if old_rgb[base + left * 3:base + right * 3] == new_rgb[base + left * 3:base + right * 3]:
+            total += row_count
+            continue
+        for x in xs:
+            i = base + x * 3
+            total += 1
+            if (abs(old_rgb[i] - new_rgb[i]) >= threshold
+                    or abs(old_rgb[i + 1] - new_rgb[i + 1]) >= threshold
+                    or abs(old_rgb[i + 2] - new_rgb[i + 2]) >= threshold):
+                moved += 1
+    return 0.0 if not total else 100.0 * moved / total
+
+
+_DIGITS = {
+    "0": (0b111, 0b101, 0b101, 0b101, 0b111),
+    "1": (0b010, 0b110, 0b010, 0b010, 0b111),
+    "2": (0b111, 0b001, 0b111, 0b100, 0b111),
+    "3": (0b111, 0b001, 0b111, 0b001, 0b111),
+    "4": (0b101, 0b101, 0b111, 0b001, 0b001),
+    "5": (0b111, 0b100, 0b111, 0b001, 0b111),
+    "6": (0b111, 0b100, 0b111, 0b101, 0b111),
+    "7": (0b111, 0b001, 0b010, 0b010, 0b010),
+    "8": (0b111, 0b101, 0b111, 0b101, 0b111),
+    "9": (0b111, 0b101, 0b111, 0b001, 0b111),
+}
+
+
+def _blend(rgb, width, height, x, y, color, alpha):
+    if 0 <= x < width and 0 <= y < height:
+        i = (y * width + x) * 3
+        inv = 1.0 - alpha
+        rgb[i] = round(rgb[i] * inv + color[0] * alpha)
+        rgb[i + 1] = round(rgb[i + 1] * inv + color[1] * alpha)
+        rgb[i + 2] = round(rgb[i + 2] * inv + color[2] * alpha)
+
+
+def _draw_label(rgb, width, height, x, y, text, scale=1):
+    glyph_w, glyph_h, gap = 3 * scale, 5 * scale, scale
+    pad = scale
+    box_w = len(text) * (glyph_w + gap) - gap + 2 * pad
+    box_h = glyph_h + 2 * pad
+    if x + box_w > width:
+        x = max(0, width - box_w)
+    if y + box_h > height:
+        y = max(0, height - box_h)
+    for dy in range(box_h):
+        for dx in range(box_w):
+            _blend(rgb, width, height, x + dx, y + dy, (0, 0, 0), 0.72)
+    cx = x + pad
+    for ch in text:
+        rows = _DIGITS.get(ch)
+        if not rows:
+            continue
+        for ry, bits in enumerate(rows):
+            for rx in range(3):
+                if bits & (1 << (2 - rx)):
+                    for sy in range(scale):
+                        for sx in range(scale):
+                            _blend(rgb, width, height, cx + rx * scale + sx, y + pad + ry * scale + sy,
+                                   (120, 255, 255), 0.95)
+        cx += glyph_w + gap
+
+
+def overlay_grid(frame, origin=(0, 0), span=None):
+    """Return a copy of frame with a coordinate grid, pixel labels and (for full frames) a center crosshair."""
+    width, height = frame.width, frame.height
+    raw = _unfiltered_rows(frame.png, width, height)
+    if raw is not None:
+        stride = 1 + width * 3
+        rgb = bytearray(b"".join(raw[at + 1:at + stride] for at in range(0, len(raw), stride)))
+    else:
+        decoded = decode_png_rgb(frame.png)
+        if not decoded or decoded[:2] != (width, height):
+            return None
+        rgb = bytearray(decoded[2])
+
+    ox, oy = origin
+    sw, sh = span or (width, height)
+    biggest = max(sw, sh)
+    step = 100 if biggest >= 600 else (50 if biggest >= 200 else 20)
+    scale = 2 if min(width, height) >= 480 else 1
+    line_color = (0, 240, 255)
+
+    first_x = ((ox // step) + 1) * step
+    for gx in range(first_x, ox + sw, step):
+        px = round((gx - ox) * width / sw)
+        if 0 <= px < width:
+            for py in range(height):
+                _blend(rgb, width, height, px, py, line_color, 0.35)
+            _draw_label(rgb, width, height, px + 2, 2, str(gx), scale)
+
+    first_y = ((oy // step) + 1) * step
+    for gy in range(first_y, oy + sh, step):
+        py = round((gy - oy) * height / sh)
+        if 0 <= py < height:
+            for px in range(width):
+                _blend(rgb, width, height, px, py, line_color, 0.35)
+            _draw_label(rgb, width, height, 2, py + 2, str(gy), scale)
+
+    if span is None and width >= 32 and height >= 32:
+        cx, cy = width // 2, height // 2
+        for d in range(4, 16):
+            for px, py in ((cx - d, cy), (cx + d, cy), (cx, cy - d), (cx, cy + d)):
+                _blend(rgb, width, height, px, py, (255, 80, 80), 0.9)
+
+    return Frame(encode_rgb(width, height, bytes(rgb)), width, height, frame.source_width, frame.source_height,
+                 frame.blank)
+
+
 def visual_change(before, after, ignore=(), threshold=NOTICEABLE_DELTA):
     """Share (0 to 100) of sampled pixels outside ignore boxes that changed by >= threshold, or None."""
     if before.png == after.png:
@@ -332,13 +458,19 @@ def difference(before, after, ignore=()):
     width, height = after.width, after.height
     if (before.width, before.height) != (width, height):
         return Change(width * height, width * height, (0, 0, width, height))
-    old, new = _rows(before.png), _rows(after.png)
-    stride = 1 + width * 3
+    old_u, new_u = _unfiltered_rows(before.png, width, height), _unfiltered_rows(after.png, width, height)
+    if old_u is not None and new_u is not None:
+        old, new, stride, row_off = old_u, new_u, 1 + width * 3, 1
+    else:
+        dec_old, dec_new = decode_png_rgb(before.png), decode_png_rgb(after.png)
+        if not dec_old or not dec_new or dec_old[:2] != (width, height) or dec_new[:2] != (width, height):
+            return Change(width * height, width * height, (0, 0, width, height))
+        old, new, stride, row_off = dec_old[2], dec_new[2], width * 3, 0
     boxes = [(max(0, l), max(0, t), min(width, r), min(height, b)) for l, t, r, b in ignore]
     boxes = [box for box in boxes if box[0] < box[2] and box[1] < box[3]]
     count, left, top, right, bottom = 0, width, height, 0, 0
     for row in range(height):
-        start = row * stride + 1
+        start = row * stride + row_off
         was, now = old[start:start + width * 3], new[start:start + width * 3]
         for l, t, r, b in boxes:
             if t <= row < b:

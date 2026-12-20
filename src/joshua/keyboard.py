@@ -23,7 +23,8 @@ class UserActivity:
     def idle_ms(self):
         """Milliseconds since input we did not send, or None if the latest input was ours."""
         info = api.LASTINPUTINFO(ctypes.sizeof(api.LASTINPUTINFO), 0)
-        api.GetLastInputInfo(ctypes.byref(info))
+        if not api.GetLastInputInfo(ctypes.byref(info)):
+            return 0
         if self._ours is not None:
             newer = (info.dwTime - self._ours) & 0xFFFFFFFF
             if newer <= 50 or newer >= 0x80000000:
@@ -31,10 +32,17 @@ class UserActivity:
         return (api.GetTickCount() - info.dwTime) & 0xFFFFFFFF
 
 
+class _PartialInput(JoshuaError):
+    def __init__(self, sent):
+        super().__init__("Windows blocked the input; is the game running as administrator?")
+        self.sent = sent
+
+
 def _send(*events):
     array = (api.INPUT * len(events))(*events)
-    if api.SendInput(len(events), array, ctypes.sizeof(api.INPUT)) != len(events):
-        raise JoshuaError("Windows blocked the input; is the game running as administrator?")
+    sent = api.SendInput(len(events), array, ctypes.sizeof(api.INPUT))
+    if sent != len(events):
+        raise _PartialInput(sent)
 
 
 def key_event(name, down):
@@ -50,10 +58,24 @@ def key_event(name, down):
     return event
 
 
-def mouse_event(flags, dx=0, dy=0):
+def mouse_event(flags, dx=0, dy=0, data=0):
     event = api.INPUT(type=api.INPUT_MOUSE)
-    event.mi = api.MOUSEINPUT(dx, dy, 0, flags, 0, 0)
+    event.mi = api.MOUSEINPUT(dx, dy, data & 0xFFFFFFFF, flags, 0, 0)
     return event
+
+
+def unicode_events(text):
+    """KEYEVENTF_UNICODE down/up pairs for UTF-16 code units without touching the clipboard."""
+    encoded = text.encode("utf-16-le")
+    events = []
+    for i in range(0, len(encoded), 2):
+        code = int.from_bytes(encoded[i:i + 2], "little")
+        down = api.INPUT(type=api.INPUT_KEYBOARD)
+        down.ki = api.KEYBDINPUT(0, code, api.KEYEVENTF_UNICODE, 0, 0)
+        up = api.INPUT(type=api.INPUT_KEYBOARD)
+        up.ki = api.KEYBDINPUT(0, code, api.KEYEVENTF_UNICODE | api.KEYEVENTF_KEYUP, 0, 0)
+        events.extend((down, up))
+    return events
 
 
 def nudge(activity):
@@ -81,15 +103,21 @@ class Player:
         self._ended = False  # by the watcher
 
     def _emit(self, *events):
-        _send(*events)
+        try:
+            _send(*events)
+        except _PartialInput as error:
+            if error.sent:
+                self.sent_any = True
+                self._activity.mark()
+            raise
         self.sent_any = True
         self._activity.mark()
 
     def _release(self, keys, buttons):
-        """Let go of each one, even if letting go of another failed; then report the first failure."""
-        failed = None
+        """Attempt each release independently, then report the first failure."""
         events = [(button, self._buttons, mouse_event(api.MOUSE_BUTTON_FLAGS[button][1])) for button in buttons]
         events += [(name, self._keys, key_event(name, False)) for name in keys]
+        failed = None
         for item, held, event in events:
             try:
                 self._emit(event)
@@ -107,9 +135,34 @@ class Player:
                       [b for b in self._buttons if b not in segment.buttons])
         if segment.mouse_to is not None:
             point = self._to_screen(segment.mouse_to)
-            api.SetCursorPos(*point)
+            if not api.SetCursorPos(*point):
+                raise JoshuaError("could not move the mouse cursor to the requested pixel")
             # A real movement event, for games that ignore cursor warps.
             self._emit(mouse_event(api.MOUSEEVENTF_MOVE, 0, 0))
+        if segment.scroll is not None:
+            dx, dy = segment.scroll
+            if (dx or dy) and not self._over_game():
+                raise JoshuaError("the mouse pointer is not over the game, so no scroll was sent;"
+                                  " set mouse_to first")
+            if dy:
+                # Positive dy scrolls down in Joshua (matching browser wheel); Win32 positive is up.
+                self._emit(mouse_event(api.MOUSEEVENTF_WHEEL, data=-round(dy)))
+            if dx:
+                self._emit(mouse_event(api.MOUSEEVENTF_HWHEEL, data=round(dx)))
+        if segment.type_text:
+            evs = unicode_events(segment.type_text)
+            if evs:
+                try:
+                    self._emit(*evs)
+                except _PartialInput as error:
+                    # A prefix ending in a Unicode down needs its matching up.
+                    # Windows may refuse this attempt too; preserve the original failure.
+                    if error.sent % 2 and error.sent < len(evs):
+                        try:
+                            self._emit(evs[error.sent])
+                        except Exception:
+                            pass
+                    raise
         for name in segment.keys:
             if name not in self._keys:
                 self._emit(key_event(name, True))
@@ -126,7 +179,7 @@ class Player:
         """Play the segments. Returns (milliseconds played, reason it stopped early or None).
 
         watch, if given, is called as they play and may end them, which is not a reason (see watch.py).
-        Everything held is released before returning, on every path.
+        Held input is released on every path on a best-effort basis; Windows may refuse a release.
         """
         self._ended = False
         started = time.perf_counter()

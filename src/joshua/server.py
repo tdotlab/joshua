@@ -81,6 +81,11 @@ _SEGMENT = {
                                    " middle, instead of turn or mouse_move. First segment only, and only for"
                                    " first-person games whose turning has been measured. Use 200-300 ms. You can"
                                    " walk in the next segment, but first check the aim if the target is small."},
+        "scroll": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2,
+                   "description": "Mouse wheel scroll [dx, dy] at the segment start (positive dy scrolls down)."},
+        "type_text": {"type": "string", "maxLength": timeline.MAX_TEXT,
+                      "description": "Type literal text at the segment start (Unicode-safe, without touching the"
+                                     " clipboard). Useful for menus, search bars, consoles, and desktop apps."},
         "picture": {"type": "boolean",
                     "description": "Also return a small picture from the end of this segment, e.g. after a turn and"
                                    f" before walking on. Up to {timeline.MAX_PICTURES} in a step; they replace the"
@@ -118,6 +123,19 @@ TOOLS = [
                                               " movement key (WASD or arrows) is held (default true). Set false"
                                               " to keep pushing, or if it ends steps that were getting"
                                               " somewhere."},
+         "stop_on_change": {
+             "type": "object",
+             "description": "End the input early if a region of the screenshot changes noticeably during the step"
+                            " (e.g. an interaction prompt, dialog, or HUD alert appears). Uses screenshot pixels.",
+             "properties": {
+                 "region": {"type": "array", "items": {"type": "integer"}, "minItems": 4, "maxItems": 4,
+                            "description": "[left, top, right, bottom] in the current screenshot's pixels."},
+                 "threshold": {"type": "number", "minimum": 0.1, "maximum": 100,
+                               "description": "Percent of pixels in the region that must change noticeably (default 2)."},
+             },
+             "required": ["region"],
+             "additionalProperties": False,
+         },
      }, "required": ["segments"], "additionalProperties": False}},
     {"name": "look_around",
      "description": "For first-person games whose turning has been measured (start_game says): turn left, then"
@@ -162,14 +180,20 @@ TOOLS = [
                     "description": "[left, top, right, bottom] in that screenshot's pixels."},
          "screenshot": {"type": "integer", "minimum": 1,
                         "description": f"Its number, as reported with it. The last {KEPT_FRAMES} are kept."},
+         "grid": {"type": "boolean",
+                  "description": "Overlay a coordinate grid with pixel labels (and a center crosshair on full"
+                                 " screenshots) to read exact [x, y] pixels for mouse_to, look_at, or stop_on_change."},
      }, "additionalProperties": False}},
     {"name": "save_notes",
-     "description": "Save notes about this game for whoever plays it next; start_game shows them. This replaces"
-                    " the earlier notes, so include what is still true in them. Write facts you have checked:"
-                    " controls, how far and fast things move, where places are, what did not work. Not a diary."
-                    " Empty text removes the notes.",
+     "description": "Save notes about this game for whoever plays it next; start_game shows them. Use mode='append'"
+                    " to add a date-stamped finding without risking wiping earlier calibration/controls, or"
+                    " mode='replace' (default) to rewrite the whole file (empty text removes it and its backup). Tag exact"
+                    " locations/landmarks verified so a single locked door is never mislabeled as the whole building.",
      "inputSchema": {"type": "object", "properties": {
-         "notes": {"type": "string", "maxLength": notes.MAX_CHARACTERS}},
+         "notes": {"type": "string", "maxLength": notes.MAX_CHARACTERS},
+         "mode": {"type": "string", "enum": ["replace", "append"],
+                  "description": "'replace' (default) rewrites notes (saving a .bak copy); 'append' adds a"
+                                 " date-stamped entry to existing notes."}},
          "required": ["notes"], "additionalProperties": False}},
     {"name": "end_session",
      "description": "Stop playing and let go of the game. A frozen game is unfrozen; a paused one is left"
@@ -228,6 +252,8 @@ class Server:
         self._number = 0     # of the latest screenshot
         self._current = False  # whether that shows how the last call left the game
         self._little = 0     # steps in a row that barely changed the picture
+        self._last_sig = None
+        self._same_action = 0
         self._session_class = session_class  # None: chosen by the kind of game
 
     # -- whose turn it is ------------------------------------------------------
@@ -434,7 +460,36 @@ class Server:
                     " how long after its window appeared the game was first ready for that key.")
         return "This game is frozen between steps. Its clock keeps running, so it may jump forward."
 
-    def tool_step(self, segments, settle_ms=100, stop_when_blocked=True):
+    def _parse_region(self, region, frame, field="region"):
+        if (not isinstance(region, list) or len(region) != 4
+                or not all(isinstance(n, int) and not isinstance(n, bool) for n in region)):
+            raise JoshuaError(f"{field} must be [left, top, right, bottom] in whole pixels")
+        left, top, right, bottom = region
+        left, top, right, bottom = max(left, 0), max(top, 0), min(right, frame.width), min(bottom, frame.height)
+        if right - left < MIN_REGION or bottom - top < MIN_REGION:
+            raise JoshuaError(f"{field} {region} must cover at least {MIN_REGION}x{MIN_REGION} pixels of the"
+                              f" {frame.width}x{frame.height} screenshot")
+        return (left, top, right, bottom)
+
+    def _parse_stop_on_change(self, spec, session):
+        if spec is None:
+            return None
+        if not isinstance(spec, dict):
+            raise JoshuaError("stop_on_change must be an object with a region")
+        unknown = set(spec) - {"region", "threshold"}
+        if unknown:
+            raise JoshuaError(f"stop_on_change has unknown field(s): {', '.join(sorted(unknown))}")
+        if "region" not in spec:
+            raise JoshuaError("stop_on_change requires a region")
+        if not self._current or not session.frame:
+            raise JoshuaError("there is no current screenshot for stop_on_change; take a step with only a wait first")
+        region = self._parse_region(spec["region"], session.frame, "stop_on_change.region")
+        threshold = spec.get("threshold", 2.0)
+        if isinstance(threshold, bool) or not isinstance(threshold, (int, float)) or not (0.1 <= threshold <= 100):
+            raise JoshuaError("stop_on_change.threshold must be a number from 0.1 to 100")
+        return (region, (session.frame.width, session.frame.height), float(threshold))
+
+    def tool_step(self, segments, settle_ms=100, stop_when_blocked=True, stop_on_change=None):
         session = self._require_session()
         aimed = []
 
@@ -452,17 +507,24 @@ class Server:
         _number(settle_ms, "settle_ms", 0, 3000)
         if not isinstance(stop_when_blocked, bool):
             raise JoshuaError("stop_when_blocked must be a boolean")
+        trigger = self._parse_stop_on_change(stop_on_change, session)
         asked = sum(segment.ms for segment in parsed)
-        if asked < watch.MIN_WATCH_MS and not any(segment.picture for segment in parsed):
+        if asked < watch.MIN_WATCH_MS and not any(segment.picture for segment in parsed) and trigger is None:
             result = session.step(parsed, settle_ms=settle_ms)
             return self._describe(result, blocked=" ".join([*aimed, *self._stuck(parsed, result)]))
-        watcher = watch.Watcher(stop_when_blocked)
+        watcher = watch.Watcher(stop_when_blocked, stop_on_change=trigger,
+                                view_moves=bool(session.game.degrees_per_100px))
         result = session.step(parsed, settle_ms=settle_ms, watcher=watcher)
         blocked = None
-        if watcher.blocked:
+        if watcher.triggered:
+            blocked = f"Joshua ended the input early, {asked} ms having been asked for, because {watcher.triggered}."
+        elif watcher.blocked:
             blocked = (f"Joshua ended the input there, {asked} ms having been asked for, because {watcher.blocked}:"
                        " you are probably blocked. If you were still getting somewhere, set stop_when_blocked"
                        " to false.")
+        elif watcher.stalling:
+            blocked = ("By the end the view had stopped getting anywhere new, though a movement key was held: something"
+                       " may be in the way.")
         said = [*aimed, *([blocked] if blocked else []), *self._stuck(parsed, result)]
         content = self._describe(result, blocked=" ".join(said))
         strip = watcher.strip(result.played_ms)
@@ -475,15 +537,27 @@ class Server:
         return content
 
     def _stuck(self, segments, result):
-        """What to say after several steps in a row that barely changed the picture, as a list."""
-        if not any(s.keys or s.buttons or s.mouse_move or s.mouse_to for s in segments) or result.changed is None:
+        """What to say after several steps in a row that barely changed the picture or repeated a failed action."""
+        if (not any(s.keys or s.buttons or s.mouse_move or s.mouse_to or s.scroll or s.type_text for s in segments)
+                or result.changed is None):
             return []  # only a wait, or nothing to compare
-        self._little = self._little + 1 if result.changed <= LITTLE_CHANGE else 0
-        if self._little < STUCK_STEPS:
-            return []
-        return [f"That is {self._little} steps in a row that barely changed the picture, so repeating this will"
-                " probably not help. Look closely at the screenshot (a menu, a message, a wall?) and try something"
-                " different."]
+        moving_only = (any(k in watch.MOVE_KEYS for s in segments for k in s.keys)
+                       and not any(s.mouse_move for s in segments))
+        limit = 3.0 if moving_only else LITTLE_CHANGE
+        self._little = self._little + 1 if result.changed <= limit else 0
+        sig = tuple((s.keys, s.buttons, s.mouse_to, s.scroll, s.type_text) for s in segments)
+        if sig == self._last_sig and result.changed <= 5.0:
+            self._same_action += 1
+        else:
+            self._last_sig, self._same_action = sig, 1
+        if self._little >= STUCK_STEPS:
+            return [f"That is {self._little} steps in a row that barely changed the picture, so repeating this will"
+                    " probably not help. Look closely at the screenshot (a menu, a message, a wall?) and try something"
+                    " different."]
+        if self._same_action >= STUCK_STEPS:
+            return [f"You have repeated this same action {self._same_action} times in a row with minimal change —"
+                    " stop retrying it and check another door, route, or control."]
+        return []
 
     def tool_look_around(self, angle=90):
         session = self._require_session()
@@ -501,6 +575,7 @@ class Server:
         result.changed = None
         if result.frame and not result.stopped:
             self._keep(result.frame)
+            self._current = True
         left, right, ahead = (views.pictures.get(index) for index in (1, 3, 5))
         joined = watch.side_by_side([left, ahead, right]) if left and ahead and right else None
         if result.stopped or not joined:
@@ -544,8 +619,10 @@ class Server:
         report = trial.report(session.game.name, found, keys, back, pause_ms)
         return [_text(part) if isinstance(part, str) else _image(part) for part in report]
 
-    def tool_look(self, region=None, screenshot=None):
+    def tool_look(self, region=None, screenshot=None, grid=False):
         session = self._require_session()
+        if not isinstance(grid, bool):
+            raise JoshuaError("grid must be a boolean")
         if not session.frame:
             raise JoshuaError("there is no screenshot yet")
         latest = self._frames[-1][0] if self._frames else None
@@ -564,28 +641,32 @@ class Server:
             frame = kept[screenshot]
             said = f"Screenshot {screenshot}, from earlier; the latest is {latest}."
         if region is None:
+            if grid:
+                marked = capture.overlay_grid(frame)
+                if marked is None:
+                    raise JoshuaError("that screenshot cannot have a grid overlaid")
+                return [_text(f"{said} Coordinate grid overlaid in screenshot pixels."), _image(marked)]
             return [_text(said), _image(frame)]
-        if (not isinstance(region, list) or len(region) != 4
-                or not all(isinstance(n, int) and not isinstance(n, bool) for n in region)):
-            raise JoshuaError("region must be [left, top, right, bottom] in whole pixels")
-        left, top, right, bottom = region
-        left, top, right, bottom = max(left, 0), max(top, 0), min(right, frame.width), min(bottom, frame.height)
-        if right - left < MIN_REGION or bottom - top < MIN_REGION:
-            raise JoshuaError(f"region {region} must cover at least {MIN_REGION}x{MIN_REGION} pixels of the"
-                              f" {frame.width}x{frame.height} screenshot")
+        left, top, right, bottom = self._parse_region(region, frame)
         part = capture.enlarge(frame, (left, top, right, bottom))
         if part is None:
             raise JoshuaError("that screenshot cannot be enlarged")
+        if grid:
+            marked = capture.overlay_grid(part, origin=(left, top), span=(right - left, bottom - top))
+            if marked is None:
+                raise JoshuaError("that screenshot cannot have a grid overlaid")
+            part = marked
+        grid_note = " Coordinate grid labels are in whole-screenshot pixels." if grid else ""
         return [_text(f"{said} This is its region [{left}, {top}, {right}, {bottom}], enlarged"
-                      f" {part.width / (right - left):.3g} times. For mouse_to and look_at, use pixels of the whole"
-                      " screenshot, not of this picture."), _image(part)]
+                      f" {part.width / (right - left):.3g} times.{grid_note} For mouse_to and look_at, use pixels"
+                      " of the whole screenshot, not of this picture."), _image(part)]
 
-    def tool_save_notes(self, notes):
+    def tool_save_notes(self, notes, mode="replace"):
         session = self._require_session()
         if not isinstance(notes, str):
             raise JoshuaError("notes must be text")
-        _save_notes(session.game, notes)
-        return [_text(f"Notes for {session.game.name} {'saved' if notes.strip() else 'removed'}.")]
+        action = _save_notes(session.game, notes, mode=mode)
+        return [_text(f"Notes for {session.game.name} {action}.")]
 
     def tool_end_session(self, close_game=False):
         if not isinstance(close_game, bool):

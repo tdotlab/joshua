@@ -66,10 +66,11 @@ ALIASES = {
 # Combinations that would leave the game for the desktop, or trip the abort chord.
 _ALT = {"alt", "rightalt"}
 _CTRL = {"ctrl", "rightctrl"}
-_FORBIDDEN = ((_ALT, {"tab"}), (_ALT, {"esc"}), (_CTRL, {"esc"}), (_ALT, {"space"}))
+_FORBIDDEN = ((_ALT, {"tab"}), (_ALT, {"esc"}), (_CTRL, {"esc"}), (_ALT, {"space"}), (_ALT, {"enter"}))
 BUTTONS = ("left", "right", "middle")
 MAX_TURN = 360
 MAX_PICTURES = 3         # segments of one step that may ask for a picture
+MAX_TEXT = 200           # characters in a single type_text segment
 VIEW_DEGREES = 90        # a common field of view, for a game whose own has not been measured
 UNCALIBRATED = ("turning by degrees needs this game's degrees_per_100px in games.json. Use mouse_move instead: measure"
                 " how far [100, 0] turns the view, against a compass or by counting them in a full turn, and tell"
@@ -83,6 +84,8 @@ class Segment:
     buttons: tuple = ()
     mouse_to: tuple | None = None
     mouse_move: tuple | None = None
+    scroll: tuple | None = None
+    type_text: str = ""
     picture: bool = False  # the agent wants to see the end of this segment
 
 
@@ -190,7 +193,7 @@ def parse(raw, degrees_per_100px=None, aimed=None):
     for index, item in enumerate(raw):
         if not isinstance(item, dict):
             raise JoshuaError(f"segment {index} must be an object")
-        extra = set(item) - {"ms", "keys", "buttons", "mouse_to", "mouse_move", "turn", "look_at", "picture"}
+        extra = set(item) - {"ms", "keys", "buttons", "mouse_to", "mouse_move", "turn", "look_at", "scroll", "type_text", "picture"}
         if extra:
             raise JoshuaError(f"segment {index}: unknown fields {sorted(extra)}")
         ms = item.get("ms")
@@ -204,6 +207,16 @@ def parse(raw, degrees_per_100px=None, aimed=None):
             raise JoshuaError(f"segment {index}: Alt+F4 would close the game; use end_session")
         if _ALT & set(keys) and _CTRL & set(keys) and "f12" in keys:
             raise JoshuaError(f"segment {index}: Ctrl+Alt+F12 is reserved for the user's abort")
+        scroll = _pair(item.get("scroll"), "scroll", index)
+        type_text = item.get("type_text", "")
+        if not isinstance(type_text, str):
+            raise JoshuaError(f"segment {index}: type_text must be a string")
+        if len(type_text) > MAX_TEXT:
+            raise JoshuaError(f"segment {index}: type_text may be at most {MAX_TEXT} characters")
+        if any(0xD800 <= ord(ch) <= 0xDFFF for ch in type_text):
+            raise JoshuaError(f"segment {index}: type_text must not contain surrogate code points")
+        if any(ord(ch) < 32 and ch not in "\t\n" for ch in type_text):
+            raise JoshuaError(f"segment {index}: type_text must not contain control characters")
         picture = item.get("picture", False)
         if not isinstance(picture, bool):
             raise JoshuaError(f"segment {index}: picture must be true or false")
@@ -212,6 +225,8 @@ def parse(raw, degrees_per_100px=None, aimed=None):
             buttons=_names(item.get("buttons"), BUTTONS, "buttons", index),
             mouse_to=_pair(item.get("mouse_to"), "mouse_to", index),
             mouse_move=_turn(item, index, degrees_per_100px, aimed),
+            scroll=scroll,
+            type_text=type_text,
             picture=picture,
         ))
         total += ms

@@ -45,6 +45,7 @@ def launch(exe, args, cwd):
     """Start a game directly and return its process id."""
     game = subprocess.Popen([str(exe), *args], cwd=str(cwd), stdin=subprocess.DEVNULL,
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    _started[:] = [p for p in _started if p.poll() is None]
     _started.append(game)  # the game outlives this call; dropping the object would warn
     return game.pid
 
@@ -67,6 +68,7 @@ def open_steam(appid):
         raise JoshuaError("Steam is not installed for this user: nothing handles steam: links")
     explorer = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "explorer.exe")
     try:
+        _started[:] = [p for p in _started if p.poll() is None]
         _started.append(subprocess.Popen([explorer, f"steam://rungameid/{int(appid)}"], stdin=subprocess.DEVNULL,
                                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
     except OSError as error:
@@ -143,7 +145,8 @@ class GameProcess:
         self.frozen = False
 
     def terminate(self):
-        api.TerminateProcess(self._handle, 1)
+        if self._handle:
+            api.TerminateProcess(self._handle, 1)
         api.WaitForSingleObject(self._handle, 5000)
 
     def close(self):

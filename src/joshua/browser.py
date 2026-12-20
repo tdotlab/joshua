@@ -183,7 +183,8 @@ class Player:
             for index, segment in enumerate(segments):
                 # Keep a partial frame across identical input, but play it before
                 # any event changes what the page sees.
-                if set(keys) != set(segment.keys) or set(buttons) != set(segment.buttons) or segment.mouse_to:
+                if (set(keys) != set(segment.keys) or set(buttons) != set(segment.buttons)
+                        or segment.mouse_to or segment.scroll is not None or segment.type_text):
                     self._catch_up()
                 for key in [key for key in keys if key not in segment.keys]:
                     self.page.keyboard.up(KEYS[key])
@@ -198,6 +199,10 @@ class Player:
                     if key not in keys:
                         keys.append(key)
                         self.page.keyboard.down(KEYS[key])
+                if segment.scroll is not None:
+                    self.page.mouse.wheel(segment.scroll[0], segment.scroll[1])
+                if segment.type_text:
+                    self.page.keyboard.insert_text(segment.type_text)
                 for button in segment.buttons:
                     if button not in buttons:
                         buttons.append(button)
@@ -541,8 +546,9 @@ class BrowserSession:
     def _photograph(self):
         png = self._page.screenshot(type="png", timeout=30000)
         width, height = png_size(png)
-        self.frame = Frame(png, width, height, width, height, False)
         self._thumb = self._capture_thumb(width, height)
+        blank = bool(self._thumb and not any(self._thumb[2]))
+        self.frame = Frame(png, width, height, width, height, blank)
         return self.frame
 
     def _glance(self, width):
@@ -593,7 +599,12 @@ class BrowserSession:
         if self._blocked:
             listed = ", ".join(f"{origin} ({count})" for origin, count in self._blocked.items())
             lines.append(f"Requests refused, to origins not in games.json: {listed}")
-        state = self._page.evaluate(STATE_SCRIPT, 2 * MAX_STATE) if not self._page.is_closed() else None
+        state = None
+        if not self._page.is_closed():
+            try:
+                state = self._page.evaluate(STATE_SCRIPT, 2 * MAX_STATE)
+            except Exception as error:
+                lines.append(f"joshuaState() could not be read: {_clip(str(error), MAX_MESSAGE)}")
         if state is not None:
             lines.append(f"joshuaState(): {_clip(state, MAX_STATE)}")
         self._messages, self._dropped, self._dialogs, self._blocked = [], 0, [], {}
@@ -627,7 +638,8 @@ class BrowserSession:
     def _thrown(self, error):
         """An exception the page's code threw while the clock ran it: the page's, not the browser's."""
         text = getattr(error, "message", "")
-        if self._dead or self._page.is_closed() or not text.startswith("Clock.") or "closed" in text.split("\n")[0]:
+        first_line = text.split("\n")[0]
+        if self._dead or self._page.is_closed() or not text.startswith("Clock.") or "closed" in first_line or "Timeout" in first_line:
             return False
         text = text.split(": ", 1)[-1]
         self._note("uncaught, in a timer or animation frame: " + text.split(" at ClockController")[0])

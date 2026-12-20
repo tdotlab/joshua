@@ -38,14 +38,24 @@ override this skill wherever they disagree.
      pushing forward, back up or turn wide (`>= 45°`), and never shuffle
      slightly left/right into the same surface more than twice.
 
-4. **Use the middle of the step.** Steps of 800 ms or more add a strip of small
-   pictures from along the way: check it for doorways and turnings you passed. If
-   the step says you are probably blocked, do not repeat it: back up and turn.
-   Set `stop_when_blocked: false` only if you were still getting somewhere. To
-   choose the moments yourself, put `picture: true` on up to three segments.
-5. **Zoom instead of guessing.** Small text, a distant sign, a dark corner: call
-   `look` with a `region`. It costs no game time. `look` with a `screenshot` number
-   shows an earlier view again.
+4. **Use the middle of the step and reactive stops.** Steps of 800 ms or more add
+   a strip of small pictures from along the way: check it for doorways and turnings
+   you passed. If the step says you are probably blocked or repeating an unchanged
+   action, do not repeat it: back up, turn, or change approach. Set
+   `stop_when_blocked: false` only if you were still getting somewhere. To choose
+   the moments yourself, put `picture: true` on up to three segments. For reactive
+   stops (waiting for a loading screen, dialogue box, enemy, or HUD alert), pass
+   `stop_on_change: {"region": [x1, y1, x2, y2], "threshold": 5}` on `step` so
+   input halts the instant that region changes.
+5. **Zoom and grid instead of guessing.** Small text, a distant sign, a dark
+   corner: call `look` with a `region`. Before clicking small UI buttons or aiming
+   `look_at`, call `look(grid=true)` to overlay pixel coordinates and a center
+   crosshair. `look` costs no game time; `look` with a `screenshot` number shows
+   an earlier view again.
+6. **Typing and scrolling.** Use `type_text` in a segment to enter text (chat,
+   names, search bars) without fighting keyboard layouts or clobbering the
+   clipboard, and `scroll: [dx, dy]` (e.g. `[0, -3]` down, `[0, 3]` up) for lists,
+   inventories, and zoomable maps.
 
 ## 3D & scrolling camera thresholds
 
@@ -97,5 +107,6 @@ tell the user `"I'm not sure — here is what I see"`.
   unless asked to close it.
 - **Notes for the next player:** Before `end_session`, use `save_notes` for what you
   confirmed and would want to know next time: controls, distances, the way
-  somewhere, what did not work. It replaces the old notes, so keep what is still
-  true. Leave out guesses.
+  somewhere, what did not work. Use `mode: "append"` to add a dated note without
+  overwriting prior findings, or `mode: "replace"` (default, which keeps a `.bak`
+  backup) when consolidating. Leave out guesses.

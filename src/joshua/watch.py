@@ -27,8 +27,13 @@ MOVE_KEYS = ("w", "a", "s", "d", "up", "down", "left", "right")
 SEEN_BEFORE = 2.0        # and at most a third of the most that the walk changed in one sample
 BOBBING = 8.0            # from one sample to the next, at most
 UNCHANGED = 0.02
+FLICKER = 0.05           # tiny pixel flicker can persist in an otherwise frozen view
+DRIFT = 0.25             # only applicable where walking moves the whole view
+DRIFT_SAMPLES = 3
+SHIFT_PIXELS = 3
 RECENT_SAMPLES = 10
 STALL_SAMPLES = 4        # in a row
+LATE_SAMPLES = 2
 
 TURN_MS = 300            # for each quarter of a look around
 REST_MS = 200
@@ -58,6 +63,13 @@ def change(before, after):
     return capture.rgb_visual_change(before.rgb, after.rgb, after.width, after.height, after.ignore)
 
 
+def if_shifted(picture):
+    """The change if the picture moved a few pixels sideways."""
+    cut = SHIFT_PIXELS * 3
+    return capture.rgb_visual_change(picture.rgb, picture.rgb[cut:] + picture.rgb[:cut], picture.width,
+                                     picture.height, picture.ignore)
+
+
 def side_by_side(pictures, times=()):
     """The pictures as one image, or None if they are not all the same height."""
     if not pictures or len({picture.height for picture in pictures}) != 1:
@@ -69,9 +81,13 @@ def side_by_side(pictures, times=()):
 class Watcher:
     """Samples a step: keeps pictures for a strip, and ends the input when a walk is blocked."""
 
-    def __init__(self, stop_when_blocked=True):
+    def __init__(self, stop_when_blocked=True, stop_on_change=None, view_moves=False):
         self.blocked = None      # what was seen, if the input was ended for it
+        self.triggered = None    # what changed, if a region trigger ended the input
         self._stop = stop_when_blocked
+        self._view_moves = view_moves
+        self._trigger = stop_on_change  # (region, frame_size, threshold) or None
+        self._baseline = None
         self._grab = lambda width: None
         self._samples = []       # (ms into the input, Picture)
         self._index, self._before, self._ms = None, 0, 0
@@ -84,6 +100,10 @@ class Watcher:
     def begin(self, grab):
         """grab(width) returns a Picture at most that wide, or None if none can be taken."""
         self._grab = grab
+        if self._trigger:
+            began = time.perf_counter()
+            self._baseline = self._grab(STRIP_WIDTH)
+            self._cost = max(self._cost, (time.perf_counter() - began) * 1000)
 
     def _walk(self, held=None, picture=None):
         """Start following a new walk, or none."""
@@ -101,20 +121,42 @@ class Watcher:
         if self._due and segment.ms - at <= (0 if left is None else max(END_MS, 1.5 * self._cost)):
             self._take(now)
             return False
+        if self._trigger and self._baseline is None and (left is None or left >= 2 * self._cost):
+            began = time.perf_counter()
+            self._baseline = self._grab(STRIP_WIDTH)
+            self._cost = max(self._cost, (time.perf_counter() - began) * 1000)
         # A picture takes real time, which must not make the input last longer.
         if now < self._next or (left is not None and left < 2 * self._cost):
             return False
         self._next = now + SAMPLE_MS
         began = time.perf_counter()
         picture = self._grab(STRIP_WIDTH)
-        stalled = False
+        stalled = triggered = False
         if picture is None:
             self._walk()
         else:
             self._samples.append((round(now), picture))
-            stalled = self._stop and self._stalled(segment, picture)
+            triggered = self._check_trigger(picture)
+            stalled = not triggered and self._stop and self._stalled(segment, picture)
         self._cost = max(self._cost, (time.perf_counter() - began) * 1000)
-        return stalled
+        return triggered or stalled
+
+    def _check_trigger(self, picture):
+        if not self._trigger or self._baseline is None:
+            return False
+        if (self._baseline.width, self._baseline.height) != (picture.width, picture.height):
+            return False
+        region, (fw, fh), threshold = self._trigger
+        sx, sy = picture.width / fw, picture.height / fh
+        sl = max(0, min(picture.width - 1, round(region[0] * sx)))
+        st = max(0, min(picture.height - 1, round(region[1] * sy)))
+        sr = max(sl + 1, min(picture.width, round(region[2] * sx)))
+        sb = max(st + 1, min(picture.height, round(region[3] * sy)))
+        pct = capture.rgb_region_change(self._baseline.rgb, picture.rgb, picture.width, picture.height, (sl, st, sr, sb))
+        if pct >= threshold:
+            self.triggered = f"region {list(region)} changed by {pct:.1f}% (threshold {threshold:g}%)"
+            return True
+        return False
 
     def _take(self, now):
         self._due = False
@@ -136,14 +178,27 @@ class Watcher:
         step = change(last, picture)
         self._most = max(self._most, step)
         near = min(SEEN_BEFORE, self._most / 3)
-        if step <= UNCHANGED or (step <= BOBBING and any(change(old, picture) <= near for old in older)):
+        frozen = step <= UNCHANGED or all(change(old, picture) <= FLICKER for old in self._recent[-STALL_SAMPLES:-1])
+        if frozen or (step <= BOBBING and any(change(old, picture) <= near for old in older)):
             self._still += 1
+        elif self._drifting(picture):
+            self._still = max(self._still + 1, LATE_SAMPLES)
         else:
             self._still, self._moved = 0, True
         if self._still >= STALL_SAMPLES:
             self.blocked = (f"the view {'stopped getting anywhere new' if self._moved else 'did not change'}"
                             f" while {'+'.join(moving)} was held")
         return self.blocked is not None
+
+    def _drifting(self, picture):
+        if not self._view_moves or len(self._recent) <= DRIFT_SAMPLES:
+            return False
+        return change(self._recent[-1 - DRIFT_SAMPLES], picture) < DRIFT * if_shifted(picture)
+
+    @property
+    def stalling(self):
+        """Whether a walk seemed blocked without being ended."""
+        return not self.blocked and self._still >= LATE_SAMPLES
 
     def strip(self, played):
         """The moments asked for; or some from the middle, or None if it was short or nothing changed."""
@@ -172,11 +227,15 @@ class Views:
     def __init__(self):
         self.pictures = {}  # segment index -> Picture or None
         self._grab = lambda width: None
+        self._prev_rest = None
 
     def begin(self, grab):
         self._grab = grab
 
     def __call__(self, index, segment, at, left=None):
+        if self._prev_rest is not None and index != self._prev_rest and self._prev_rest not in self.pictures:
+            self.pictures[self._prev_rest] = self._grab(LOOK_WIDTH)
+        self._prev_rest = None if segment.mouse_move else index
         if not segment.mouse_move and index not in self.pictures and at >= VIEW_AFTER_MS:
             self.pictures[index] = self._grab(LOOK_WIDTH)
         return False

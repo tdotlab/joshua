@@ -20,7 +20,7 @@ def _table_linux():
         try:
             with open(f"/proc/{name}/stat", "rb") as file:
                 stat = file.read().decode("ascii", "replace")
-        except OSError:
+        except (OSError, ValueError, IndexError):
             continue  # exited while being listed
         fields = stat[stat.rindex(")") + 2:].split()  # the name may hold spaces and brackets
         table[int(name)] = (int(fields[1]), int(fields[19]))

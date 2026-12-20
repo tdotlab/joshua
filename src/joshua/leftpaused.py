@@ -11,6 +11,7 @@ import base64
 import json
 import os
 import sys
+import threading
 import zlib
 
 from . import config
@@ -31,11 +32,15 @@ def write(pid, started, picture):
         if picture is None or started is None:
             path().unlink(missing_ok=True)
             return
-        temporary = path().with_suffix(".tmp")
-        temporary.write_text(json.dumps({
-            "pid": pid, "started": started, "width": picture.width, "height": picture.height,
-            "rgb": base64.b64encode(zlib.compress(picture.rgb)).decode("ascii")}), encoding="utf-8")
-        os.replace(temporary, path())
+        target = path()
+        temporary = target.with_name(f".{target.stem}.{os.getpid()}.{threading.get_ident()}.tmp")
+        try:
+            temporary.write_text(json.dumps({
+                "pid": pid, "started": started, "width": picture.width, "height": picture.height,
+                "rgb": base64.b64encode(zlib.compress(picture.rgb)).decode("ascii")}), encoding="utf-8")
+            os.replace(temporary, target)
+        finally:
+            temporary.unlink(missing_ok=True)
     except OSError as error:  # play must not fail over this
         print(f"joshua: could not note whether the game is paused: {error}", file=sys.stderr)
 
@@ -46,8 +51,17 @@ def read(pid, started):
         note = json.loads(path().read_text(encoding="utf-8"))
         if started is None or (note["pid"], note["started"]) != (pid, started):
             return None
-        picture = Picture(note["width"], note["height"], zlib.decompress(base64.b64decode(note["rgb"])))
-        return picture if len(picture.rgb) == picture.width * picture.height * 3 else None
+        width, height = note["width"], note["height"]
+        if (not isinstance(width, int) or isinstance(width, bool)
+                or not isinstance(height, int) or isinstance(height, bool)
+                or not (1 <= width <= 512 and 1 <= height <= 512)):
+            return None
+        expected = width * height * 3
+        decompressor = zlib.decompressobj()
+        rgb = decompressor.decompress(base64.b64decode(note["rgb"]), expected + 1)
+        if len(rgb) != expected or not decompressor.eof or decompressor.unconsumed_tail:
+            return None
+        return Picture(width, height, rgb)
     except (OSError, ValueError, KeyError, TypeError, zlib.error):
         return None
 
