@@ -10,10 +10,10 @@
 ### New Computer-Use & Game-Play Capabilities
 - **Declarative Mid-Step Region Trigger (`step(..., stop_on_change={region, threshold})`)** (`src/joshua/watch.py`, `src/joshua/capture.py`, `src/joshua/server.py`): Halts a running step immediately when a watched pixel rectangle changes by at least `threshold`% (default `5.0%`), returning the exact trigger reason and pixel box. Works on both short and long steps.
 - **Coordinate Grid + Center Crosshair Overlay (`look(grid=True)`)** (`src/joshua/capture.py`, `src/joshua/server.py`): Pure-stdlib 3x5 bitmap font coordinate grid and crosshair rendered directly onto a copy of the screenshot (or zoomed `region`) without mutating the cached frame.
-- **Mouse Scroll & Unicode Text Input (`scroll: [dx, dy]`, `type_text: "..."`)** (`src/joshua/timeline.py`, `src/joshua/win32.py`, `src/joshua/keyboard.py`, `src/joshua/browser.py`, `src/joshua/server.py`):
+- **Mouse Scroll & Unicode Text Input (`scroll: [right, down]` in wheel notches, `type_text: "..."`)** (`src/joshua/timeline.py`, `src/joshua/win32.py`, `src/joshua/keyboard.py`, `src/joshua/browser.py`, `src/joshua/server.py`):
   - Windows: `MOUSEEVENTF_WHEEL` / `MOUSEEVENTF_HWHEEL` and `KEYEVENTF_UNICODE` (UTF-16LE surrogate-pair safe, zero clipboard clobbering).
-  - Browser: `page.mouse.wheel` and `page.keyboard.insert_text`.
-  - Validation: rejects control characters (except `\t` and `\n`), caps `type_text` at `MAX_TEXT = 200`, and rejects `[0, 0]` scrolls.
+  - Browser: `page.mouse.wheel` (100 px a notch) and `page.keyboard.insert_text`.
+  - Validation: rejects control characters (except `\t` and `\n`), caps `type_text` at `MAX_TEXT = 200`, and takes whole notches up to `MAX_SCROLL = 30` each way.
 - **Append-Mode Notes + Automatic Backup (`save_notes(..., mode="append"|"replace")`)** (`src/joshua/notes.py`, `src/joshua/server.py`): Supports date-stamped appends without overwriting prior findings, creates parent directories automatically, and writes a `.md.bak` backup before replacing existing notes.
 
 ### Security, Safety & Reliability Hardening
@@ -52,7 +52,7 @@
 ### Needs Live Verification on Windows 11 / Playwright
 The 20 skipped tests are platform-gated (`test_unit.py`, `test_live.py`, `test_network.py` require Windows; `test_browser_live.py` and `test_browser_offline.py` require Playwright). Run locally on Windows 11 with Playwright installed:
 1. `python -m unittest discover -s tests -v` — verify all Windows (`test_unit`, `test_network`, `test_live`) and Playwright (`test_browser_live`, `test_browser_offline`) tests pass.
-2. Live Win32 input smoke test: verify `scroll: [0, -3]` and `type_text: "Hello — 世界"` on a Notepad/browser/game window, and confirm clipboard is untouched.
+2. Live Win32 input smoke test: verify `scroll: [0, 3]` (down three notches) and `type_text: "Hello — 世界"` on a Notepad/browser/game window, and confirm clipboard is untouched.
 3. Live `Pause.check()` test: verify `["rightctrl", "p"]` is rejected when `pause_key` is `["ctrl", "p"]`.
 4. Live `stop_on_change` + `look(grid=True)` test in a real game or `benchmarks/doorway.html`.
 

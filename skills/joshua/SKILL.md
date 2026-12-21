@@ -54,8 +54,8 @@ override this skill wherever they disagree.
    an earlier view again.
 6. **Typing and scrolling.** Use `type_text` in a segment to enter text (chat,
    names, search bars) without fighting keyboard layouts or clobbering the
-   clipboard, and `scroll: [dx, dy]` (e.g. `[0, -3]` down, `[0, 3]` up) for lists,
-   inventories, and zoomable maps.
+   clipboard, and `scroll: [right, down]` in notches of the mouse wheel (`[0, 3]`
+   down three notches, `[0, -3]` up) for lists, inventories, and zoomable maps.
 
 ## 3D & scrolling camera thresholds
 

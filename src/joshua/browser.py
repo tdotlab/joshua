@@ -18,7 +18,7 @@ import threading
 import time
 
 from . import JoshuaError
-from . import capture, config, proctree, watch
+from . import capture, config, proctree, timeline, watch
 from .capture import Frame
 from .result import Result
 
@@ -35,6 +35,7 @@ MAX_MESSAGES = 10
 MAX_MESSAGE = 300
 MAX_STATE = 4000
 DIFF_MAX_WIDTH = 160
+NOTCH_PIXELS = 100        # what one notch of a mouse wheel scrolls in Chromium on Windows
 
 # Chromium's flags. GPU drawing where there is a GPU, software WebGL where there is none, no
 # sound, and no address leaks around the request filter (DNS prefetching, WebRTC over UDP). The WebRTC
@@ -200,7 +201,8 @@ class Player:
                         keys.append(key)
                         self.page.keyboard.down(KEYS[key])
                 if segment.scroll is not None:
-                    self.page.mouse.wheel(segment.scroll[0], segment.scroll[1])
+                    for right, down in timeline.notches(segment.scroll):
+                        self.page.mouse.wheel(right * NOTCH_PIXELS, down * NOTCH_PIXELS)
                 if segment.type_text:
                     self.page.keyboard.insert_text(segment.type_text)
                 for button in segment.buttons:

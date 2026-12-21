@@ -81,8 +81,11 @@ _SEGMENT = {
                                    " middle, instead of turn or mouse_move. First segment only, and only for"
                                    " first-person games whose turning has been measured. Use 200-300 ms. You can"
                                    " walk in the next segment, but first check the aim if the target is small."},
-        "scroll": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2,
-                   "description": "Mouse wheel scroll [dx, dy] at the segment start (positive dy scrolls down)."},
+        "scroll": {"type": "array", "items": {"type": "integer", "minimum": -timeline.MAX_SCROLL,
+                                              "maximum": timeline.MAX_SCROLL}, "minItems": 2, "maxItems": 2,
+                   "description": "Turn the mouse wheel by [right, down] notches at the segment start: [0, 3] scrolls"
+                                  " down three notches, [0, -3] up. One notch is one click of the wheel, usually one"
+                                  " weapon or zoom level."},
         "type_text": {"type": "string", "maxLength": timeline.MAX_TEXT,
                       "description": "Type literal text at the segment start (Unicode-safe, without touching the"
                                      " clipboard). Useful for menus, search bars, consoles, and desktop apps."},

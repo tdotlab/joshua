@@ -18,14 +18,23 @@ class NativeScrollTests(unittest.TestCase):
                 player.play(timeline.parse([{"ms": 10, "scroll": [1, 2]}]))
             send.assert_not_called()
 
-    def test_scroll_over_game_emits_both_axes(self):
+    def test_scroll_turns_the_wheel_a_notch_at_a_time(self):
         player = keyboard.Player(mock.Mock(), lambda: None, lambda point: point, lambda: True)
         with mock.patch.object(keyboard, "_send") as send:
             player.play(timeline.parse([{"ms": 10, "scroll": [3, 4]}]))
-        events = [call.args[0].mi for call in send.call_args_list]
+        events = [event.mi for call in send.call_args_list for event in call.args]
         self.assertEqual([event.dwFlags for event in events],
-                         [keyboard.api.MOUSEEVENTF_WHEEL, keyboard.api.MOUSEEVENTF_HWHEEL])
-        self.assertEqual([event.mouseData for event in events], [(-4) & 0xFFFFFFFF, 3])
+                         [keyboard.api.MOUSEEVENTF_WHEEL, keyboard.api.MOUSEEVENTF_HWHEEL] * 3
+                         + [keyboard.api.MOUSEEVENTF_WHEEL])
+        # Windows counts 120 to a notch, and a wheel turned towards the user, which scrolls down, as negative.
+        down, right = -120 & 0xFFFFFFFF, 120
+        self.assertEqual([event.mouseData for event in events], [down, right] * 3 + [down])
+
+    def test_scroll_up_and_left(self):
+        player = keyboard.Player(mock.Mock(), lambda: None, lambda point: point, lambda: True)
+        with mock.patch.object(keyboard, "_send") as send:
+            player.play(timeline.parse([{"ms": 10, "scroll": [-1, -1]}]))
+        self.assertEqual([event.mi.mouseData for event in send.call_args.args], [120, -120 & 0xFFFFFFFF])
 
     def test_scroll_checks_pointer_after_warp(self):
         over = mock.Mock(return_value=True)
@@ -39,7 +48,7 @@ class NativeScrollTests(unittest.TestCase):
 
 class BrowserTimingTests(unittest.TestCase):
     def test_instant_inputs_follow_prior_segment_game_time(self):
-        for field, value in (("scroll", [0, 4]), ("type_text", "hello")):
+        for field, value in (("scroll", [0, 1]), ("type_text", "hello")):
             with self.subTest(field=field):
                 events = []
                 page = mock.Mock()

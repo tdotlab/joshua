@@ -76,6 +76,11 @@ class PlayerTests(unittest.TestCase):
         self.assertEqual([entry[1] for entry in page.log], [40, 40, 40, 30])
         self.assertEqual((made.played, made.ran), (120, 150))
 
+    def test_a_scroll_turns_the_wheel_a_notch_at_a_time(self):
+        page = FakePage()
+        player(page).play(segments({"ms": 10, "scroll": [-1, 2]}), settle_ms=0)
+        self.assertEqual([entry[1:] for entry in page.log if entry[0] == "mouse.wheel"], [(-100, 100), (0, 100)])
+
     def test_look_is_spread_across_the_slices(self):
         page = FakePage()
         player(page, locked=True).play(segments({"ms": 200, "mouse_move": [100, -7]}), settle_ms=0)

@@ -70,6 +70,7 @@ _FORBIDDEN = ((_ALT, {"tab"}), (_ALT, {"esc"}), (_CTRL, {"esc"}), (_ALT, {"space
 BUTTONS = ("left", "right", "middle")
 MAX_TURN = 360
 MAX_PICTURES = 3         # segments of one step that may ask for a picture
+MAX_SCROLL = 30          # notches of the wheel in a single segment
 MAX_TEXT = 200           # characters in a single type_text segment
 VIEW_DEGREES = 90        # a common field of view, for a game whose own has not been measured
 UNCALIBRATED = ("turning by degrees needs this game's degrees_per_100px in games.json. Use mouse_move instead: measure"
@@ -84,7 +85,7 @@ class Segment:
     buttons: tuple = ()
     mouse_to: tuple | None = None
     mouse_move: tuple | None = None
-    scroll: tuple | None = None
+    scroll: tuple | None = None  # (right, down) in notches of the wheel
     type_text: str = ""
     picture: bool = False  # the agent wants to see the end of this segment
 
@@ -115,6 +116,27 @@ def _pair(value, field, index):
     if not all(abs(n) <= 100000 for n in value):
         raise JoshuaError(f"segment {index}: {field} is out of range")
     return (round(value[0]), round(value[1]))
+
+
+def _scroll(value, index):
+    if value is None:
+        return None
+    if (not isinstance(value, list) or len(value) != 2
+            or not all(isinstance(n, (int, float)) and not isinstance(n, bool) and n == n // 1 for n in value)
+            or not all(abs(n) <= MAX_SCROLL for n in value)):
+        raise JoshuaError(f"segment {index}: scroll must be [right, down] in whole notches of the mouse wheel, from"
+                          f" -{MAX_SCROLL} to {MAX_SCROLL} each")
+    return (int(value[0]), int(value[1]))
+
+
+def notches(scroll):
+    """A scroll as the single notches a hand would turn, each (right, down) with -1, 0 or 1.
+
+    Games often count the turns of a wheel, not how far each went, so one big turn would pass for one notch.
+    """
+    right, down = scroll
+    return [((right > 0) - (right < 0) if turn < abs(right) else 0, (down > 0) - (down < 0) if turn < abs(down) else 0)
+            for turn in range(max(abs(right), abs(down)))]
 
 
 def chord(value, field):
@@ -207,7 +229,7 @@ def parse(raw, degrees_per_100px=None, aimed=None):
             raise JoshuaError(f"segment {index}: Alt+F4 would close the game; use end_session")
         if _ALT & set(keys) and _CTRL & set(keys) and "f12" in keys:
             raise JoshuaError(f"segment {index}: Ctrl+Alt+F12 is reserved for the user's abort")
-        scroll = _pair(item.get("scroll"), "scroll", index)
+        scroll = _scroll(item.get("scroll"), index)
         type_text = item.get("type_text", "")
         if not isinstance(type_text, str):
             raise JoshuaError(f"segment {index}: type_text must be a string")

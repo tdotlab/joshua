@@ -609,6 +609,18 @@ class SwarmUpgradeTests(ToolTests):
             timeline.parse([{"ms": 100, "type_text": "x" * (timeline.MAX_TEXT + 1)}])
         with self.assertRaises(JoshuaError):
             timeline.parse([{"ms": 100, "scroll": "down"}])
+        for bad in ([0, 0.5], [0, timeline.MAX_SCROLL + 1], [0, float("nan")], [0]):  # notches, not pixels
+            with self.assertRaisesRegex(JoshuaError, "whole notches"):
+                timeline.parse([{"ms": 100, "scroll": bad}])
+
+    def test_the_skill_and_the_tool_agree_on_which_way_is_down(self):
+        from joshua import server
+        step = next(tool for tool in server.TOOLS if tool["name"] == "step")
+        tool = step["inputSchema"]["properties"]["segments"]["items"]["properties"]["scroll"]["description"]
+        skill = (support.PROJECT / "skills" / "joshua" / "SKILL.md").read_text(encoding="utf-8")
+        self.assertIn("[0, 3] scrolls down three notches, [0, -3] up", tool)
+        self.assertIn("`[0, 3]` down three notches, `[0, -3]` up", " ".join(skill.split()))
+        self.assertEqual(timeline.notches((0, 3)), [(0, 1)] * 3)
 
     def test_network_allows_ipv4_mapped_ipv6_loopback(self):
         from joshua import network

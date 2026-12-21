@@ -6,7 +6,7 @@ from ctypes import wintypes as w
 
 from . import JoshuaError
 from . import win32 as api
-from .timeline import KEYS, VIRTUAL_KEYS
+from .timeline import KEYS, VIRTUAL_KEYS, notches
 
 _SLICE = 0.01
 
@@ -144,11 +144,14 @@ class Player:
             if (dx or dy) and not self._over_game():
                 raise JoshuaError("the mouse pointer is not over the game, so no scroll was sent;"
                                   " set mouse_to first")
-            if dy:
-                # Positive dy scrolls down in Joshua (matching browser wheel); Win32 positive is up.
-                self._emit(mouse_event(api.MOUSEEVENTF_WHEEL, data=-round(dy)))
-            if dx:
-                self._emit(mouse_event(api.MOUSEEVENTF_HWHEEL, data=round(dx)))
+            turns = []
+            for right, down in notches(segment.scroll):
+                if down:  # positive is down for Joshua, as in a browser, but up for Windows
+                    turns.append(mouse_event(api.MOUSEEVENTF_WHEEL, data=-down * api.WHEEL_DELTA))
+                if right:
+                    turns.append(mouse_event(api.MOUSEEVENTF_HWHEEL, data=right * api.WHEEL_DELTA))
+            if turns:
+                self._emit(*turns)
         if segment.type_text:
             evs = unicode_events(segment.type_text)
             if evs:
