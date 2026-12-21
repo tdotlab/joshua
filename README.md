@@ -480,7 +480,8 @@ later player until someone corrects it.
 Every session is recorded in its own folder in `sessions/`, beside `games.json`:
 `log.jsonl` has a line for each tool call with its arguments, the reply and the
 time, and the pictures the agent got are beside it. They stay on the PC that runs
-the game. Beyond 1 GB in all, the oldest are deleted. Set `JOSHUA_LOG` to another
+the game. A call that cannot be written is left out, which shows as a gap in the
+numbers. Beyond 1 GB in all, the oldest are deleted. Set `JOSHUA_LOG` to another
 folder, or to `off` to record nothing.
 
 [`skills/joshua/SKILL.md`](skills/joshua/SKILL.md) is an Agent Skill for the

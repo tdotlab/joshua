@@ -595,6 +595,35 @@ class JournalTests(ToolTests):
         self.call("step", client="another", segments=[{"ms": 100}])
         self.assertEqual([entry["tool"] for entry in self.log()[1]], ["start_game"])
 
+    def test_a_broken_character_is_recorded_and_so_is_what_follows(self):
+        for text in ("a\ud800b", "\\\ud800", "Привет"):
+            self.call("step", segments=[{"ms": 100, "type_text": text}])
+        self.call("step", segments=[{"ms": 100}])
+        folder, entries = self.log()
+        self.assertEqual([entry["error"] for entry in entries], [False, True, True, False, False])
+        self.assertEqual([entry["arguments"]["segments"][0].get("type_text") for entry in entries[1:]],
+                         ["a\ud800b", "\\\ud800", "Привет", None])
+        self.assertIn("Привет", (folder / journal.LOG).read_text(encoding="utf-8"))  # still for people to read
+
+    def test_an_entry_that_cannot_be_written_is_skipped_and_the_record_goes_on(self):
+        write = journal.Journal._write
+
+        def flaky(record, tool, arguments, *rest):
+            write(record, tool, {"bad": {1}} if arguments.get("settle_ms") == 7 else arguments, *rest)
+
+        with mock.patch.object(journal.Journal, "_write", flaky), contextlib.redirect_stderr(io.StringIO()) as said:
+            for settle in (0, 7, 7, 0):
+                self.call("step", segments=[{"ms": 100}], settle_ms=settle)
+            self.call("end_session")
+        self.assertEqual([entry["call"] for entry in self.log()[1]], [1, 2, 5, 6])
+        self.assertEqual(said.getvalue().count("missing from this session's record"), 1)
+
+    def test_a_session_that_ends_unwritten_is_still_over(self):
+        with mock.patch.object(journal.Journal, "_write", side_effect=OSError("disk full")), \
+                contextlib.redirect_stderr(io.StringIO()):
+            self.call("end_session")
+        self.assertIsNone(self.server._journal.session)
+
     def test_a_record_that_fails_does_not_stop_play(self):
         with mock.patch.object(journal.Journal, "_write", side_effect=OSError("disk full")), \
                 contextlib.redirect_stderr(io.StringIO()) as said:

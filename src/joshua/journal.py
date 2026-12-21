@@ -38,21 +38,31 @@ class Journal:
         self.session = None   # the folder of the session being recorded
         self._count = 0
         self._bytes = 0
+        self._failing = False  # said once, not at every call, until something is written again
 
     def record(self, tool, arguments, reply, seconds, game=None):
-        """Note one call. A successful start_game opens a session's record and end_session closes it."""
-        try:
-            worked = not reply.get("isError")
-            if tool == "start_game" and worked:
+        """Note one call. A successful start_game opens a session's record and end_session closes it.
+
+        A call that cannot be written is left out, and leaves a gap in the numbers. The record goes on: what
+        an agent sends must not be a way to end it.
+        """
+        worked = not reply.get("isError")
+        if tool == "start_game" and worked:
+            try:
                 self._open(game or "game")
-            if self.session is None:
-                return
+            except Exception as error:
+                print(f"joshua: this session is not being recorded: {error}", file=sys.stderr)
+        if self.session is None:
+            return
+        try:
             self._write(tool, arguments, reply, seconds)
-            if tool == "end_session" and worked:
-                self.session = None
+            self._failing = False
         except Exception as error:
+            if not self._failing:
+                print(f"joshua: call {self._count} is missing from this session's record: {error}", file=sys.stderr)
+            self._failing = True
+        if tool == "end_session" and worked:
             self.session = None
-            print(f"joshua: this session is no longer being recorded: {error}", file=sys.stderr)
 
     def _open(self, game):
         self.session = None
@@ -66,7 +76,7 @@ class Journal:
                 folder.mkdir()
             except FileExistsError:
                 continue
-            self.session, self._count, self._bytes = folder, 0, 0
+            self.session, self._count, self._bytes, self._failing = folder, 0, 0, False
             return
         raise OSError(f"cannot make a new folder in {self.folder}")
 
@@ -87,8 +97,11 @@ class Journal:
         entry = {"call": self._count, "time": datetime.now().astimezone().isoformat(timespec="milliseconds"),
                  "seconds": round(seconds, 3), "tool": tool, "arguments": arguments,
                  "error": bool(reply.get("isError")), "text": said, "pictures": pictures}
-        with open(self.session / LOG, "a", encoding="utf-8") as log:
-            log.write(json.dumps(entry, ensure_ascii=False) + "\n")
+        # Half a surrogate pair, which JSON can carry and UTF-8 cannot, is the one thing that has to be escaped.
+        # Python's escape for it is JSON's too, so the line still reads back as it was sent.
+        line = (json.dumps(entry, ensure_ascii=False) + "\n").encode("utf-8", "backslashreplace")
+        with open(self.session / LOG, "ab") as log:
+            log.write(line)
 
     def _make_room(self):
         """Delete the oldest records until the rest fit. Touches only files this module wrote."""
