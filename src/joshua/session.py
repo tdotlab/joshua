@@ -260,12 +260,14 @@ class Session:
         self.hwnd = window.find(self.process.pid, self.game.window_title) or self.hwnd
         self._wait_until_idle()
         played, stopped, hidden, frame = 0, None, None, None
-        if watcher:
-            watcher.begin(self._glance)
         self.hold.wake()
         try:
             self._focus()
             stopped = self.hold.resume(self._tap)
+            if watcher and not stopped:
+                # Only now: before this the pause screen is showing, or the game is suspended, and what a
+                # region looked like then would make the game coming back count as a change in it.
+                watcher.begin(self._glance)
             if segments and not stopped:
                 played, stopped = self._player().play(segments, watcher)
             # Let the game notice the releases and draw the result.

@@ -920,6 +920,34 @@ class SessionStepTests(unittest.TestCase):
         self.assertEqual(self.events[:8],
                          ["idle", "focus", "p down", "p up", "w down", "w up", "p down", "p up"])
 
+    def stop_on_change(self, session):
+        """A wait in a game whose own picture never changes, watched for a change over all of it.
+
+        While the game is held, its pause screen covers the picture.
+        """
+        game_view, pause_screen = watch.Picture(10, 10, bytes(300)), watch.Picture(10, 10, b"\xff" * 300)
+        watcher = watch.Watcher(False, stop_on_change=((0, 0, 10, 10), (10, 10), 5))
+        with mock.patch.object(session, "_glance",
+                               lambda width: pause_screen if session.hold.state() == "paused" else game_view), \
+                mock.patch.object(session, "_note_pause"):
+            result = session.step(timeline.parse([{"ms": 450}]), settle_ms=0, watcher=watcher)
+        return watcher, result
+
+    def test_the_pause_screen_closing_is_not_a_change(self):
+        session = self.make(hold="pause_key", pause_key=("p",), pause_ms=20)
+        session.step([], settle_ms=0)
+        self.assertEqual(session.hold.state(), "paused")
+        watcher, result = self.stop_on_change(session)
+        self.assertIsNone(watcher.triggered)
+        self.assertGreaterEqual(result.played_ms, 440)
+
+    def test_a_frozen_game_is_not_looked_at_before_it_runs(self):
+        session = self.make(hold="freeze")
+        with mock.patch.object(session, "_glance", lambda width: self.events.append("glance")):
+            watcher = watch.Watcher(False, stop_on_change=((0, 0, 10, 10), (10, 10), 5))
+            session.step(timeline.parse([{"ms": 20}]), settle_ms=0, watcher=watcher)
+        self.assertLess(self.events.index("thaw"), self.events.index("glance"))
+
     def test_pauses_after_input_and_resumes_before_the_next(self):
         session = self.make(hold="pause_key", pause_key=("p",), pause_ms=20)
         result = session.step(timeline.parse([{"ms": 20, "keys": ["w"]}]), settle_ms=0)
