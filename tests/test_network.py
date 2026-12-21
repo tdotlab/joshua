@@ -1,5 +1,6 @@
 """One player at a time, and playing over the network. Safe: no game, screen or keyboard."""
 
+import ctypes
 import http.client
 import io
 import json
@@ -9,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 import uuid
 from contextlib import redirect_stderr
@@ -22,6 +24,7 @@ if support.sys.platform != "win32":
 from test_unit import FakeSession, request
 
 from joshua import JoshuaError, config, network
+from joshua import lock as lock_module
 from joshua.lock import PlayerLock
 from joshua.server import ABANDONED_SECONDS, HANDOVER_SECONDS, Server
 
@@ -69,6 +72,28 @@ class LockTests(unittest.TestCase):
         first.release()
         first.release()
         self.assertTrue(second.claim())
+
+    def test_two_threads_claiming_at_once_both_hold_it(self):
+        mine, made = PlayerLock(own_lock_name()), []
+        self.addCleanup(mine.release)
+        create = lock_module.api.CreateMutexW
+
+        def slowly(*args):
+            handle = create(*args)
+            error = ctypes.get_last_error()
+            made.append(handle)
+            time.sleep(0.1)  # long enough for the other thread to get here, if nothing keeps it out
+            ctypes.set_last_error(error)
+            return handle
+
+        held = []
+        with mock.patch.object(lock_module.api, "CreateMutexW", slowly):
+            threads = [threading.Thread(target=lambda: held.append(mine.claim())) for _ in range(2)]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join(10)
+        self.assertEqual((held, len(made)), ([True, True], 1))
 
     def test_other_processes_are_shut_out_until_the_holder_dies(self):
         name = own_lock_name()

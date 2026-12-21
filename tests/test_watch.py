@@ -8,13 +8,14 @@ import math
 import os
 import random
 import tempfile
+import tracemalloc
 import unittest
 import zlib
 from pathlib import Path
 from unittest import mock
 
 import support  # noqa: F401  (the import path)
-from joshua import JoshuaError, capture, config, journal, timeline, watch
+from joshua import JoshuaError, capture, config, journal, leftpaused, timeline, watch
 from joshua.result import Result
 from joshua.server import Server
 
@@ -494,6 +495,14 @@ class LookAroundTests(ToolTests):
         self.server.session.view = lambda heading: picture()
         self.assertIn("look the same", self.said(self.call("look_around", angle=45)))
 
+    def test_a_rest_too_short_for_its_picture_is_taken_as_the_next_turn_starts(self):
+        views = watch.Views()
+        views.begin(lambda width: picture())
+        rest, turn = timeline.Segment(ms=50), timeline.Segment(ms=50, mouse_move=(9, 0))
+        for index, segment in enumerate((rest, turn)):
+            views(index, segment, 10)
+        self.assertEqual(list(views.pictures), [0])
+
     def test_an_interrupted_look_warns_about_the_heading(self):
         self.server.session.stopped = "the game lost focus"
         reply = self.call("look_around")
@@ -645,6 +654,9 @@ class GridOverlayTests(ToolTests):
         decoded = capture.decode_png_rgb(returned_png)
         self.assertIsNotNone(decoded)
         self.assertEqual(decoded[:2], (320, 180))
+        width, _, rgb = decoded
+        lit = [x for x in range(width) if all(any(rgb[(y * width + x) * 3:][:3]) for y in range(100, 140))]
+        self.assertEqual(lit, [50, 100, 150, 200, 250, 300])  # the frame is black, so these are the lines
 
     def test_look_region_with_grid(self):
         reply = self.call("look", region=[50, 40, 150, 120], grid=True)
@@ -692,6 +704,7 @@ class SwarmUpgradeTests(ToolTests):
     def test_network_allows_ipv4_mapped_ipv6_loopback(self):
         from joshua import network
         self.assertTrue(network.allowed_address("::ffff:127.0.0.1"))
+        self.assertTrue(network.allowed_address("::ffff:100.100.1.2"))  # Tailscale's
         self.assertFalse(network.allowed_address("::ffff:8.8.8.8"))
 
     def test_notes_append_and_backup(self):
@@ -713,7 +726,6 @@ class SwarmUpgradeTests(ToolTests):
                 self.assertIn("second line", bak.read_text(encoding="utf-8"))
 
     def test_leftpaused_roundtrip_and_bomb_rejection(self):
-        from joshua import leftpaused
         with tempfile.TemporaryDirectory() as root:
             cfg = Path(root) / "games.json"
             pic = watch.Picture(4, 4, bytes([10, 20, 30] * 16))
@@ -727,6 +739,26 @@ class SwarmUpgradeTests(ToolTests):
                     "pid": 1234, "started": 999, "width": 4, "height": 4, "rgb": bomb
                 }), encoding="utf-8")
                 self.assertIsNone(leftpaused.read(1234, 999))
+
+    def test_a_damaged_pause_note_costs_little_memory(self):
+        """Anything could be in the file: no more is unpacked than the picture it claims, which has to be small."""
+        def note(width, height, size):
+            return json.dumps({"pid": 1, "started": 2, "width": width, "height": height,
+                               "rgb": base64.b64encode(zlib.compress(bytes(size))).decode("ascii")})
+
+        with tempfile.TemporaryDirectory() as root, \
+                mock.patch.object(leftpaused.config, "config_path", return_value=Path(root) / "games.json"):
+            leftpaused.path().write_text(note(4, 4, 64 << 20), encoding="utf-8")
+            tracemalloc.start()
+            try:
+                self.assertIsNone(leftpaused.read(1, 2))
+                self.assertLess(tracemalloc.get_traced_memory()[1], 4 << 20)
+            finally:
+                tracemalloc.stop()
+            for width, height, fine in ((512, 1, True), (513, 1, False), (1, 513, False), (0, 4, False)):
+                with self.subTest(width=width, height=height):
+                    leftpaused.path().write_text(note(width, height, width * height * 3), encoding="utf-8")
+                    self.assertEqual(leftpaused.read(1, 2) is not None, fine)
 
     def test_look_around_marks_current_and_stuck_catches_repeat_loop(self):
         self.server._current = False

@@ -34,6 +34,9 @@ Read [README.md](README.md), then [docs/STATUS.md](docs/STATUS.md).
 python -m unittest discover -s tests -v
 ```
 
+GitHub Actions runs that on Windows and Linux at every push
+(`.github/workflows/tests.yml`), with Playwright, without the live tests.
+
 Live tests take the screen and keyboard for about a minute; only run them when
 the user is not at the keyboard or has agreed:
 

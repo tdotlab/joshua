@@ -1,0 +1,31 @@
+name: tests
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+        python: ["3.10", "3.13"]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Install Playwright and its Chromium, for the browser tests
+        run: |
+          python -m pip install playwright
+          python -m playwright install --with-deps --only-shell chromium
+      - name: Let Chromium's sandbox work, which Ubuntu's AppArmor stops
+        if: runner.os == 'Linux'
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Check that the browser tests will run rather than skip
+        run: python -c "import sys; sys.path.insert(0, 'tests'); import test_browser_live; sys.exit(test_browser_live.MISSING)"
+      - run: python -m unittest discover -s tests -v

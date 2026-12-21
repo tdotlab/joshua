@@ -528,7 +528,9 @@ take nothing from the desktop; `tests/browserpage.html` stands in for a game:
 python -m unittest discover -s tests -p "test_browser*.py" -v
 ```
 
-On Linux only the platform-neutral tests run; the Windows ones skip.
+On Linux only the platform-neutral tests run; the Windows ones skip. GitHub
+Actions runs the suite on Windows and Linux at every push, browser tests
+included (`.github/workflows/tests.yml`). It never runs the opt-in group.
 
 Design: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Status: [docs/STATUS.md](docs/STATUS.md). Roadmap: [docs/ROADMAP.md](docs/ROADMAP.md).
 

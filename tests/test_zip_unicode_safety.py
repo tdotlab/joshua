@@ -1,5 +1,11 @@
+"""Typed text that Windows takes only part of. No real input is sent."""
 import unittest
 from unittest.mock import Mock, patch
+
+import support
+
+if support.sys.platform != "win32":
+    raise unittest.SkipTest("the Windows backend; its tests need Windows")
 
 from joshua import JoshuaError, keyboard, timeline
 

@@ -6,6 +6,7 @@ import time
 import unittest
 from unittest import mock
 
+import support  # noqa: F401  (the import path)
 from joshua import network
 
 
@@ -33,6 +34,35 @@ class RejectionTests(unittest.TestCase):
             sock.sendall(b"test")
             sock.settimeout(2)
             self.assertEqual(sock.recv(1), b"")
+
+    def raw(self, request):
+        """The status of a request sent as it is, or None if the connection was dropped without a reply."""
+        with socket.create_connection(("127.0.0.1", self.server.server_port), timeout=5) as sock:
+            try:
+                sock.sendall(request)
+                return int(sock.makefile("rb").readline().split()[1])
+            except (ConnectionError, IndexError):
+                return None
+
+    def test_two_lengths_for_one_body_are_refused(self):
+        request = "POST /mcp HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer {}\r\n{}\r\n{{}}"
+        one, two = "Content-Length: 2\r\n", "Content-Length: 2\r\nContent-Length: 2\r\n"
+        self.assertEqual(self.raw(request.format("x" * 32, one).encode()), 415)  # past the framing checks
+        self.assertEqual(self.raw(request.format("x" * 32, two).encode()), 400)
+
+    def test_connections_past_the_most_allowed_are_dropped_until_one_ends(self):
+        get = b"GET /mcp HTTP/1.1\r\nHost: x\r\n\r\n"
+        most = network.MAX_CLIENTS * 2
+        with mock.patch.object(network._Handler, "timeout", 30):
+            waiting = [socket.create_connection(("127.0.0.1", self.server.server_port)) for _ in range(most)]
+            try:
+                support.wait_for(lambda: self.server._active._value == 0, what="every worker to be taken")
+                self.assertIsNone(self.raw(get))
+            finally:
+                for sock in waiting:
+                    sock.close()
+            support.wait_for(lambda: self.server._active._value == most, what="the workers to end")
+            self.assertEqual(self.raw(get), 401)
 
     def test_dripping_rejected_body_cannot_extend_total_deadline(self):
         with mock.patch.object(network._Handler, "timeout", 0.6):

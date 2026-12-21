@@ -4,6 +4,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest import mock
 
+import support  # noqa: F401  (the import path)
 from joshua import JoshuaError, config, notes, server
 
 

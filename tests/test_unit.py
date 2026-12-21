@@ -109,6 +109,18 @@ class PlayerTests(unittest.TestCase):
         self.assertLess(played, 2000)
         self.assertEqual([up for _, up in self.releases()], [False, True])
 
+    def test_a_pointer_that_will_not_move_clicks_nothing(self):
+        with mock.patch.object(keyboard.api, "SetCursorPos", return_value=0):
+            _, reason = self.player().play(
+                timeline.parse([{"ms": 20, "mouse_to": [5, 6], "buttons": ["left"]}]))
+        self.assertIn("could not move the mouse cursor", reason)
+        self.assertEqual(self.sent, [])
+
+    def test_when_windows_cannot_say_the_user_is_taken_to_be_active(self):
+        with mock.patch.object(keyboard.api, "GetTickCount", return_value=10 ** 6), \
+                mock.patch.object(keyboard.api, "GetLastInputInfo", return_value=0):
+            self.assertEqual(keyboard.UserActivity().idle_ms(), 0)
+
     def test_a_watcher_sees_the_segments_and_can_end_them(self):
         seen = []
 
@@ -752,6 +764,12 @@ class LeftPausedTests(unittest.TestCase):
         toy = config.Game("toy", Path(sys.executable), **settings)
         return Session.start(toy, settle_ms=0)
 
+    def test_the_right_hand_modifiers_do_not_get_round_the_pause_key(self):
+        for pause, keys in ((("ctrl", "p"), ["rightctrl", "p"]), (("rightalt", "pause"), ["alt", "pause"]),
+                            (("shift", "p"), ["p", "rightshift", "w"])):
+            with self.subTest(pause=pause, keys=keys), self.assertRaisesRegex(JoshuaError, "uses to pause"):
+                hold.Pause(game(hold="pause_key", pause_key=pause)).check(timeline.parse([{"ms": 20, "keys": keys}]))
+
     def test_refuses_text_that_a_game_could_take_for_the_pause_key(self):
         cases = (
             # pause key, resume key, text, other keys held, refused
@@ -1243,6 +1261,24 @@ class ProcessTests(unittest.TestCase):
             process.launch(sys.executable, ["-c", "open('ran', 'w').close()"], directory)
             process._started[-1].wait(30)
             self.assertTrue((Path(directory) / "ran").exists())
+
+    def test_programs_that_exited_are_forgotten(self):
+        gone, going = mock.Mock(), mock.Mock()
+        gone.poll.return_value, going.poll.return_value = 0, None
+        with mock.patch.object(process, "_started", [gone, going]), \
+                mock.patch.object(process.subprocess, "Popen", return_value=mock.Mock(pid=7)) as opened:
+            self.assertEqual(process.launch("game.exe", [], "."), 7)
+            self.assertEqual(process._started, [going, opened.return_value])
+
+    def test_nothing_is_stopped_once_the_process_was_let_go(self):
+        with mock.patch.object(process.api, "OpenProcess", return_value=5), \
+                mock.patch.object(process.api, "CloseHandle"), \
+                mock.patch.object(process.api, "WaitForSingleObject"), \
+                mock.patch.object(process.api, "TerminateProcess") as stop:
+            mine = process.GameProcess(1, freezable=False)
+            mine.close()
+            mine.terminate()
+            stop.assert_not_called()
 
 
 class SteamStartTests(unittest.TestCase):

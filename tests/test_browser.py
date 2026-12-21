@@ -238,6 +238,15 @@ class ConfigTests(unittest.TestCase):
             with self.subTest(entry=entry), self.assertRaises(JoshuaError):
                 self.load({"g": entry})
 
+    def test_a_path_to_a_program_is_made_plain(self):
+        folder = self.path.parent
+        winding = str(folder / "sub" / ".." / "a.exe")
+        self.assertTrue(Path(winding).is_absolute())
+        for exe in (winding, "sub/../a.exe"):
+            with self.subTest(exe):
+                self.assertEqual(self.load({"a": {"exe": exe, "hold": "none"}})["a"].exe,
+                                 folder.resolve() / "a.exe")
+
     def test_a_file_url_explains_serving_it(self):
         with self.assertRaisesRegex(JoshuaError, "http.server"):
             self.load({"g": {"kind": "browser", "url": "file:///C:/game/index.html"}})
@@ -404,6 +413,16 @@ class ServerTests(unittest.TestCase):
         with mock.patch.object(session, "_run", side_effect=JoshuaError("the browser failed while playing: x")):
             result = session.step(segments({"ms": 500}), settle_ms=0)
         self.assertEqual((result.played_ms, result.ran_ms), (0, 0))
+
+    def test_an_all_black_page_is_called_blank(self):
+        session = RealBrowserSession(config.BrowserGame(name="web", url="http://127.0.0.1:8000/"))
+        self.addCleanup(session.close)
+        session._page = mock.Mock()
+        session._page.screenshot.return_value = capture.encode_rgb(4, 3, bytes(36))
+        for dot, blank in ((0, True), (9, False)):
+            with self.subTest(dot=dot), \
+                    mock.patch.object(session, "_capture_thumb", return_value=(4, 3, bytes([dot] + [0] * 35))):
+                self.assertEqual(session._photograph().blank, blank)
 
     def test_browser_step_uses_thumbnails_for_perceptual_change(self):
         game = config.BrowserGame(name="web", url="http://127.0.0.1:8000/", origins=("http://127.0.0.1:8000",))
