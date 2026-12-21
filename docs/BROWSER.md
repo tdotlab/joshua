@@ -149,7 +149,8 @@ The properties in `AGENTS.md` carry over, some by construction.
 
 - Allowlisted games only: the `url` in `games.json`. Top-level navigation away
   from the game's origin is blocked, every request to an origin not in
-  `origins` is aborted, new windows are closed as they open, downloads are
+  `origins` is refused (by a filter in the browser and, for what that misses, by
+  the proxy all its traffic goes through; see the 2026-12-21 audit below), new windows are closed as they open, downloads are
   refused and no browser permissions are granted. (Holdfast's selector click
   could follow a link off its allowed origin.) WebRTC is removed from every
   frame: it connects outside the request filter, and the Chromium flag meant to
@@ -275,6 +276,19 @@ Done 2026-11-27, steps 1 to 4 (the probe scene as the real game).
   across the driver only to be clipped.
 - A key whose release failed in one segment change is tried again at the end of
   the step, and time owed by a failed step is not charged to the next.
+
+2026-12-21, after a second review.
+
+- The origin lock leaked four more ways. With a page on 127.0.0.1 and a listener on
+  127.0.0.2, a redirect from the page's own server (for a fetch, an image, a frame or
+  the page itself), a WebSocket in a worker, a fetch in a SharedWorker and
+  WebTransport all reached the listener, and none was reported. Playwright's filter
+  does not see them. Everything now goes through `gate.py`, which connects only to the
+  hosts and ports in `origins`. The same probes, and others aimed at another port on
+  the game's own address, reach nothing, and all but WebTransport are listed as
+  refused requests (that one shows as a console error). Checked with Chromium 158 on Linux; live tests repeat it.
+- An allowed address is trusted whatever it resolves to: a listed host whose DNS
+  points into the home network is still reached there.
 
 Not measured yet: a game whose logic runs in a Web Worker; anything with sound;
 a game written by someone else.

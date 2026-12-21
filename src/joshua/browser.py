@@ -20,6 +20,7 @@ import time
 from . import JoshuaError
 from . import capture, config, proctree, timeline, watch
 from .capture import Frame
+from .gate import Gate
 from .result import Result
 
 SLICE_MS = 50             # input and look are applied between slices of at most this much game time
@@ -40,6 +41,7 @@ NOTCH_PIXELS = 100        # what one notch of a mouse wheel scrolls in Chromium 
 # Chromium's flags. GPU drawing where there is a GPU, software WebGL where there is none, no
 # sound, and no address leaks around the request filter (DNS prefetching, WebRTC over UDP). The WebRTC
 # flag stops only UDP; TURN over TCP still got out, so PAGE_SCRIPT also removes WebRTC from the page.
+# The gate adds its own (see gate.py), so that whatever the filter misses still has nowhere to go.
 ARGS = ["--enable-gpu", "--enable-unsafe-swiftshader", "--mute-audio", "--dns-prefetch-disable",
         "--force-webrtc-ip-handling-policy=disable_non_proxied_udp"]
 NO_SANDBOX = "JOSHUA_BROWSER_NO_SANDBOX"
@@ -356,6 +358,7 @@ class BrowserSession:
         self._blocked = {}      # origin -> how many requests to it were refused
         self._dialogs = []
         self._inflight = 0
+        self._gate = None
 
     # -- what the server sees ---------------------------------------------------
 
@@ -435,6 +438,8 @@ class BrowserSession:
             self._watching.set()
             self._worker.stop()
             self._sweep()
+            if self._gate:
+                self._gate.stop()
         return f"the browser had already stopped: {was}" if was else "the browser was closed"
 
     # -- the worker's side --------------------------------------------------------
@@ -478,7 +483,9 @@ class BrowserSession:
         self._roots = [pid for pid in proctree.children(os.getpid()) if pid not in before]
         self._seen.update({pid: proctree.started(pid) for pid in self._roots})
         threading.Thread(target=self._watch, name="joshua-browser-watch", daemon=True).start()
-        launching = {"headless": True, "chromium_sandbox": os.environ.get(NO_SANDBOX) != "1", "args": ARGS}
+        self._gate = Gate(game.origins)
+        launching = {"headless": True, "chromium_sandbox": os.environ.get(NO_SANDBOX) != "1",
+                     "args": ARGS + self._gate.chromium_args}
         page_options = {"viewport": {"width": game.viewport[0], "height": game.viewport[1]},
                         "device_scale_factor": 1, "accept_downloads": False, "service_workers": "block"}
         try:
@@ -513,7 +520,13 @@ class BrowserSession:
         self._cdp.send("Animation.enable")
         self._animations(0)
         self._player = Player(page, self._send_look, game.viewport, game.frame_ms, self._thrown)
-        page.goto(game.url, wait_until="load", timeout=60000)
+        try:
+            page.goto(game.url, wait_until="load", timeout=60000)
+        except Exception:
+            _, failed = self._gate.take()
+            if failed and self._dead is None:  # Chromium only knows that the gate gave no answer
+                raise JoshuaError(f"{game.url} did not load. {_unreached(failed)}") from None
+            raise
         ran = self._warm_up()
         return self._photograph(), ran, self._gather()
 
@@ -598,6 +611,11 @@ class BrowserSession:
         if self._dialogs:
             lines.append("Dialogs it opened, which were dismissed:")
             lines.extend(f"- {text}" for text in self._dialogs)
+        refused, failed = self._gate.take()  # what the request filter did not see
+        for address, count in refused.items():
+            self._blocked[address] = self._blocked.get(address, 0) + count
+        if failed:
+            lines.append(_unreached(failed))
         if self._blocked:
             listed = ", ".join(f"{origin} ({count})" for origin, count in self._blocked.items())
             lines.append(f"Requests refused, to origins not in games.json: {listed}")
@@ -733,6 +751,11 @@ class BrowserSession:
                               " allowed (memory_mb in games.json), so it was stopped")
                 for pid in reversed(pids):
                     proctree.kill(pid)
+
+
+def _unreached(failed):
+    listed = "; ".join(f"{address} ({why})" for address, why in failed.items())
+    return f"Allowed addresses that could not be reached: {_clip(listed, 2 * MAX_MESSAGE)}"
 
 
 def _check_sandbox():

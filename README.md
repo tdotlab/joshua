@@ -377,7 +377,7 @@ python -m http.server 8000 --bind 127.0.0.1
 | --- | --- | --- |
 | `kind` | `"window"` | `"browser"` for a web page. Window settings (`exe`, `hold`, `pause_key`...) are refused on it. |
 | `url` | required | Where the game is, `http` or `https`. |
-| `origins` | the origin of `url` | The only origins the page may load anything from. A game that loads a library from a CDN needs that origin listed. Everything else is refused and reported. |
+| `origins` | the origin of `url` | The only origins the page may load anything from. A game that loads a library from a CDN needs that origin listed. Everything else is refused and reported, by address and port, whichever part of the page asks. |
 | `viewport` | `[1280, 720]` | Page size in CSS pixels, which is also the screenshot size. Smaller draws faster. |
 | `frame_ms` | `16` | Maximum game-time jump when larger than 16, up to 100. Larger jumps usually draw fewer frames, but a timer due more often fires only once per jump. Segment boundaries can require shorter jumps. |
 | `keep_profile` | `false` | Keep the browser profile, and so saves in local storage, between sessions. Kept in `%LOCALAPPDATA%\Joshua\profiles` (on Linux, `~/.config/joshua/profiles`). |

@@ -15,9 +15,9 @@ Read [README.md](README.md), then [docs/STATUS.md](docs/STATUS.md).
   `win32` (all ctypes declarations), `watch` (pictures from during a step, the blocked check, look around),
   `journal` (session records on disk), `leftpaused` (whether the last session left a game paused), `notes` (what agents save about a game),
   `result` (what a turn returns), `browser`
-  (browser games), `proctree` (process tree and memory, Windows and Linux)
+  (browser games), `gate` (the browser's only way out, to a game's `origins`), `proctree` (process tree and memory, Windows and Linux)
 - `tests/`: `test_unit.py`, `test_network.py`, `test_browser.py`,
-  `test_server.py` and `test_watch.py` are safe (the first two skip off Windows); `test_live.py` plays `pausebox.py` with real
+  `test_gate.py`, `test_server.py` and `test_watch.py` are safe (the first two skip off Windows); `test_live.py` plays `pausebox.py` with real
   input (opt-in); `test_browser_live.py` plays `browserpage.html` headless,
   whenever Playwright is installed
 - `skills/joshua/SKILL.md`: Agent Skill for agents playing through Joshua

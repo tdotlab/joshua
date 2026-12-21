@@ -42,8 +42,17 @@ An exception thrown by the page's own timer or frame callback comes out of the
 clock call, after the whole interval has run. `_thrown` recognises it as the
 page's and reports it instead of failing the step.
 
-The origin lock is `context.route` and `route_web_socket` for every URL:
-anything not in `origins` is aborted and counted. Service workers and downloads
+The origin lock has two layers. `context.route` and `route_web_socket` see almost
+every URL, and anything not in `origins` is aborted and counted. They do not see
+a redirect's second address, a WebSocket in a worker, a SharedWorker or
+WebTransport, so Chromium is also told to send everything through `gate.py`: a
+proxy on a loopback port, one per session, that connects only to the hosts and ports
+in `origins`. It carries plain HTTP one request to a connection, so that each is
+checked, and TLS and WebSockets as a tunnel, where it sees the host and port but not
+the path. What it refuses is reported with the rest. It goes through this
+PC's own HTTP proxy where one is set, as Chromium would have. A resolver rule
+(`--host-resolver-rules`) leaves anything that tried to go straight out without an
+address. Service workers and downloads
 are refused, new pages closed as they open, dialogs dismissed. DNS prefetching
 is turned off by flag, since it would get around the route. WebRTC would too:
 the flag `--force-webrtc-ip-handling-policy=disable_non_proxied_udp` stops only

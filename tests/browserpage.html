@@ -16,7 +16,7 @@
 // Query parameters make it misbehave on purpose: blocked=<url> fetches and opens a socket to it,
 // popup=1 opens a window, error=1 throws, alert=1 opens a dialog, hog=<MB> allocates that much a frame.
 const params = new URLSearchParams(location.search);
-const s = { frames: 0, x: 0, yaw: 0, pitch: 0, keys: {}, downs: [], ups: [], clicks: 0, locked: false,
+const s = { frames: 0, x: 0, yaw: 0, pitch: 0, keys: {}, downs: [], ups: [], wheel: [], clicks: 0, locked: false,
             timers: 0, started: performance.now(), dateStarted: Date.now(), hogged: 0 };
 window.s = s;
 window.joshuaState = () => ({ x: Math.round(s.x), yaw: s.yaw, locked: s.locked,
@@ -26,6 +26,7 @@ addEventListener('keydown', (event) => { if (!event.repeat) { s.keys[event.code]
 addEventListener('keyup', (event) => { s.keys[event.code] = false; s.ups.push(event.code); });
 const view = document.getElementById('view');
 view.addEventListener('mousedown', (event) => { s.clicks += 1; if (event.button === 0) view.requestPointerLock(); });
+view.addEventListener('wheel', (event) => { s.wheel.push([event.deltaX, event.deltaY]); });
 document.addEventListener('pointerlockchange', () => { s.locked = document.pointerLockElement === view; });
 document.addEventListener('mousemove', (event) => {
   if (s.locked) { s.yaw += event.movementX; s.pitch += event.movementY; }

@@ -9,6 +9,7 @@ import functools
 import http.server
 import json
 import os
+import socket
 import threading
 import time
 import unittest
@@ -35,7 +36,48 @@ def playwright_missing():
     return None
 
 
+class Elsewhere:
+    """An address the game may not reach, and what reached it."""
+
+    def __init__(self, address):
+        self.reached = []
+        self._listener = socket.create_server((address, 0))
+        self.place = f"{address}:{self._listener.getsockname()[1]}"
+
+    def __enter__(self):
+        threading.Thread(target=self._listen, daemon=True).start()
+        return self
+
+    def __exit__(self, *_):
+        self._listener.close()
+
+    def _listen(self):
+        while True:
+            try:
+                connection, _ = self._listener.accept()
+            except OSError:
+                return
+            self.reached.append(connection.recv(200))
+            connection.close()
+
+
 class Quiet(http.server.SimpleHTTPRequestHandler):
+    def do_GET(self):
+        path, _, there = self.path.partition("?")
+        if path == "/go":
+            self.send_response(302)
+            self.send_header("Location", there)
+            self.end_headers()
+        elif path == "/worker":
+            script = f"fetch('/go?{there}')".encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/javascript")
+            self.send_header("Content-Length", str(len(script)))
+            self.end_headers()
+            self.wfile.write(script)
+        else:
+            super().do_GET()
+
     def log_message(self, format, *args):
         pass
 
@@ -121,6 +163,12 @@ class BrowserLiveTests(unittest.TestCase):
         self.assertEqual((state["locked"], state["yaw"]), (False, 300))
         self.assertNotIn("Escape", state["downs"])  # a browser keeps the Esc that ends a capture
 
+    def test_a_scroll_arrives_as_notches_and_positive_is_down(self):
+        session, _ = self.start()
+        self.step(session, {"ms": 100, "mouse_to": [400, 300], "scroll": [0, 3]})
+        self.step(session, {"ms": 100, "scroll": [1, -1]})
+        self.assertEqual(self.page(session)["wheel"], [[0, 100]] * 3 + [[100, -100]])
+
     def test_misbehaviour_is_contained_and_reported(self):
         session, result = self.start("?blocked=http://127.0.0.2:9/x&popup=1&alert=1&error=1")
         said = result.reported
@@ -133,6 +181,50 @@ class BrowserLiveTests(unittest.TestCase):
         self.assertEqual(pages, 1)
         again = self.step(session, {"ms": 100})
         self.assertNotIn("deliberate", again.reported or "")  # reported once
+
+    def test_no_way_round_the_request_filter_leaves_the_origin(self):
+        """Each of these got past the filter alone. Port and address both have to match."""
+        ways = {
+            "fetch, redirected": "fetch('/go?http://%s/').catch(() => {})",
+            "image, redirected": "new Image().src = '/go?http://%s/'",
+            "frame, redirected": "document.body.appendChild(document.createElement('iframe')).src = '/go?http://%s/'",
+            "socket in a worker": "new Worker(URL.createObjectURL(new Blob([\"new WebSocket('ws://%s/')\"])))",
+            "shared worker": "new SharedWorker(URL.createObjectURL(new Blob([\"fetch('http://%s/')\"])))",
+            "shared worker, redirected": "new SharedWorker('/worker?http://%s/')",
+            "page, redirected": "location.href = '/go?http://%s/'",  # last, since it leaves the page
+        }
+        for address in ("127.0.0.2", "127.0.0.1"):  # another machine, and another program on this one
+            session, _ = self.start()
+            for name, script in ways.items():
+                with self.subTest(name, address=address), Elsewhere(address) as other:
+                    session._run(lambda: session._page.evaluate(f"() => {{ {script % other.place} }}"), 30, "testing")
+                    said = ""
+                    deadline = time.monotonic() + 5
+                    while other.place not in said and time.monotonic() < deadline:
+                        time.sleep(0.05)
+                        said += self.step(session, {"ms": 20}).reported or ""
+                    self.assertEqual(other.reached, [])
+                    self.assertRegex(said, f"Requests refused.*{other.place}")
+
+    def test_webtransport_leaves_nothing(self):
+        for address in ("127.0.0.2", "127.0.0.1"):
+            with self.subTest(address), socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as other:
+                other.bind((address, 0))
+                other.settimeout(1)
+                session, _ = self.start()
+                session._run(lambda: session._page.evaluate(
+                    f"() => {{ new WebTransport('https://{address}:{other.getsockname()[1]}/').ready.catch(() => {{}}) }}"),
+                    30, "testing")
+                with self.assertRaises(TimeoutError):
+                    other.recv(1)
+
+    def test_a_game_that_is_not_being_served_says_so(self):
+        with socket.socket() as taken:
+            taken.bind(("127.0.0.1", 0))  # bound but not listening, so nothing answers here
+            origin = f"http://127.0.0.1:{taken.getsockname()[1]}"
+            game = config.BrowserGame(name="test page", url=f"{origin}/", origins=(origin,))
+            with self.assertRaisesRegex(Exception, f"did not load.*could not be reached: {origin}"):
+                browser.BrowserSession.start(game)
 
     def test_webrtc_is_gone_in_every_frame(self):
         # WebRTC reaches TURN servers over TCP outside the request filter; see docs/BROWSER.md.
