@@ -223,8 +223,13 @@ arithmetic and the remembering, and leaves the deciding to the agent:
   can only enlarge what the agent already had. Keeping them took a
   1920x1080 screen copy from 55 to 85 ms.
 - The last 20 screenshots stay in memory, numbered, for `look`.
-- After three steps in a row that held input and changed under 0.5% of the picture,
-  the reply says so. That threshold is a guess, not measured.
+- After three steps in a row that sent input and changed at most 0.5% of the picture,
+  the reply says so. For a walk of 200 ms or more in a game with `degrees_per_100px`,
+  where walking moves the whole view, the limit is 3%. For other movement keys it is
+  0.05%: a figure crossing a view that stands still, or a menu's cursor, changes little
+  though it moved. Sending the same action (mouse movement included) three times with at
+  most 5% changed each time gets a milder note, except for menu keys, scrolling and aiming,
+  where repeating is normal. These limits are guesses, not measured.
 - `save_notes` (`notes.py`) keeps one short file per game, replaced whole so that it
   is rewritten rather than growing. The next player is told they are an earlier
   player's words, not the user's.

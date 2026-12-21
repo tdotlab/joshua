@@ -37,8 +37,8 @@
   - Routed `capture.difference()` through `_unfiltered_rows()` + `decode_png_rgb()` fallback so Playwright and non-zero-filter PNGs compare cleanly.
   - Floored outdoor/cold-start blocked-stop `near` threshold (`max(0.5, self._most / 3)`) and added `Views` fallback capture for short `REST_MS` segments.
   - Fixed `tool_look_around()` setting `self._current = True`.
-  - Upgraded `_stuck()` to catch both movement stalls (`<= 3.0%`) and repeated identical actions (`3+` repeats with `<= 5.0%` change).
-  - Computed real `Frame.blank` in `browser.py`, wrapped `joshuaState()` eval in `try/except`, and stopped `_thrown()` from swallowing `Timeout` errors.
+  - Upgraded `_stuck()` to catch both movement stalls and repeated identical actions (since narrowed; see ARCHITECTURE.md).
+  - Computed real `Frame.blank` in `browser.py`, wrapped `joshuaState()` eval in `try/except`.
   - Updated `skills/joshua/SKILL.md` with the new tools and operational rules.
 
 ---

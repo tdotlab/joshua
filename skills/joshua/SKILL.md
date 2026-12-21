@@ -32,17 +32,22 @@ override this skill wherever they disagree.
      (wrong focus, a hovered pointer overriding arrow keys, or a limit reached).
    - `~0.2-5%` fits a cursor or menu highlight moving, **not** walking or
      turning in a world.
-   - Unobstructed movement or camera turns in a 2D or 3D world normally change
-     **`15-60%+`** of the picture. If you walked or turned in a world and **under
-     ~5%** changed, you are **blocked** by a wall, obstacle, or closed door: stop
-     pushing forward, back up or turn wide (`>= 45°`), and never shuffle
-     slightly left/right into the same surface more than twice.
+   - Where the whole view moves with you (first person, or a camera that scrolls
+     along), unobstructed movement or turning normally changes **`15-60%+`** of the
+     picture. If you walked there and **under ~5%** changed, you are probably
+     **blocked** by a wall, obstacle, or closed door: stop pushing forward, back
+     up or turn wide (`>= 45°`), and never shuffle slightly left/right into the
+     same surface more than twice.
+   - Where the view stands still and only your character moves, walking changes
+     very little (a 32-pixel character crossing the screen, about `0.3%`). The
+     figure says nothing about being blocked: compare where the character is.
 
 4. **Use the middle of the step and reactive stops.** Steps of 800 ms or more add
    a strip of small pictures from along the way: check it for doorways and turnings
    you passed. If the step says you are probably blocked, that something may be in
-   the way, or that you are repeating an unchanged action, do not repeat it: back
-   up, turn, or change approach. Set `stop_when_blocked: false` only if you were
+   the way, or that repeating this will not help, do not repeat it: back up, turn,
+   or change approach. If it only says that you sent the same action several times,
+   check that each one did what you meant. Set `stop_when_blocked: false` only if you were
    still getting somewhere. To choose the moments yourself, put `picture: true` on
    up to three segments. For reactive
    stops (waiting for a loading screen, dialogue box, enemy, or HUD alert), pass

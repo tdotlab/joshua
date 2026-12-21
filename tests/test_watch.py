@@ -421,11 +421,63 @@ class StuckTests(ToolTests):
     def test_steps_that_do_nothing_are_counted(self):
         session, changed = self.server.session, [0.1, 0.0, 0.2, 9.0, 0.0]
         session.step = lambda *args, **options: Result(session.frame, 100, 100, state="clock", changed=changed.pop(0))
-        walk = [{"ms": 100, "keys": ["w"]}]
+        walk = [{"ms": 300, "keys": ["w"]}]
         said = [self.said(self.call("step", segments=walk)) for _ in range(5)]
         self.assertEqual(["in a row" in text for text in said], [False, False, True, False, False])
         changed[:] = [0.0] * 3
         self.assertNotIn("in a row", "".join(self.said(self.call("step", segments=[{"ms": 100}])) for _ in range(3)))
+
+    def after_three(self, changed, *steps):
+        """What the last of three steps said: the same one three times, or three different ones."""
+        session = self.server.session
+        session.step = lambda *args, **options: Result(session.frame, 100, 100, state="clock", changed=changed)
+        self.call("step", segments=[{"ms": 100, "keys": ["f12"]}, {"ms": 100, "mouse_to": [1, 1]}])  # something else
+        self.server._little = 0
+        for step in steps if len(steps) == 3 else steps * 3:
+            said = self.said(self.call("step", segments=[step]))
+        return "barely" if "barely changed the picture" in said else "same" if "same action" in said else None
+
+    def test_working_input_is_not_called_stuck(self):
+        """The view of this game turns with the mouse; see FixedCameraStuckTests for the other kind."""
+        aims = [{"ms": 60, "mouse_move": move} for move in ([30, 0], [-12, 4], [5, -2])]
+        for name, changed, steps, expected in (
+                ("aiming finely, each time elsewhere", 3.0, aims, None),
+                ("aiming finely, the same way", 3.0, aims[:1], None),
+                ("aiming with a mouse that does nothing", 0.0, aims, "barely"),
+                ("down a menu", 3.5, [{"ms": 80, "keys": ["down"]}], None),
+                ("down a menu with a small cursor", 0.2, [{"ms": 80, "keys": ["down"]}], None),
+                ("down a menu at its end", 0.0, [{"ms": 80, "keys": ["down"]}], "barely"),
+                ("through a dialog", 3.5, [{"ms": 80, "keys": ["enter"]}], None),
+                ("down a list", 3.5, [{"ms": 80, "scroll": [0, 1]}], None),
+                ("trying a locked door", 3.5, [{"ms": 80, "keys": ["e"]}], "same"),
+                ("clicking", 3.5, [{"ms": 80, "buttons": ["left"]}], "same"),
+                ("trying different keys", 3.5, [{"ms": 80, "keys": [key]} for key in "efg"], None),
+                ("walking into a wall", 2.0, [{"ms": 300, "keys": ["w"]}], "barely"),
+                ("walking into a wall under a moving sky", 4.0, [{"ms": 300, "keys": ["w"]}], "same"),
+                ("walking", 30.0, [{"ms": 300, "keys": ["w"]}], None)):
+            with self.subTest(name):
+                self.assertEqual(self.after_three(changed, *steps), expected)
+
+    def test_a_new_game_starts_the_count_again(self):
+        self.assertEqual(self.after_three(3.5, {"ms": 80, "keys": ["e"]}), "same")
+        self.call("end_session")
+        self.call("start_game", game="web")
+        self.assertNotIn("same action", self.said(self.call("step", segments=[{"ms": 80, "keys": ["e"]}])))
+
+
+class FixedCameraStuckTests(StuckTests):
+    degrees = None  # nothing says that the mouse turns the view
+
+    def test_working_input_is_not_called_stuck(self):
+        for name, changed, keys, expected in (
+                ("a small figure walking right", 0.3, "ddd", None), ("and back and forth", 0.3, "dad", None),
+                ("one that cannot move", 0.0, "ddd", "barely"), ("one that blinks", 0.03, "ddd", "barely")):
+            with self.subTest(name):
+                steps = [{"ms": 700, "keys": [key]} for key in keys]
+                self.assertEqual(self.after_three(changed, *steps), expected)
+
+    def test_steps_that_do_nothing_are_counted(self):
+        self.assertEqual(self.after_three(0.4, {"ms": 300, "keys": ["e"]}), "barely")
 
 
 class LookTests(ToolTests):

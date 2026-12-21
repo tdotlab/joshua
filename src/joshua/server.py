@@ -47,9 +47,15 @@ MIN_LOOK, MAX_LOOK = 30, 120
 KEPT_FRAMES = 20          # screenshots that look can go back to
 MIN_REGION = 16           # pixels across
 LITTLE_CHANGE = 0.5       # percent of the picture
+LITTLE_WALKED = 3.0       # the same for a walk where the mouse turns the view, and walking moves all of it
+REPEAT_CHANGE = 5.0       # an identical step that changed more than this got somewhere
+WALK_MS = 200             # a movement key held for less is a tap, which may be meant for a menu
 STUCK_STEPS = 3           # steps in a row that changed no more than that
 
 ANOTHER_PLAYER = "another player is using Joshua, and only one can play at a time. Do not retry in a loop."
+
+# Keys that move through menus and dialogs, where pressing the same one again is how to get on.
+_MENU_KEYS = {*watch.MOVE_KEYS, "enter", "numpad_enter", "esc", "tab", "backspace", "pageup", "pagedown", "home", "end"}
 
 _STATE = {
     "frozen": "is now frozen",
@@ -429,7 +435,8 @@ class Server:
     def _started(self, game, result):
         self.owner, self._left = self._caller, False
         self._frames.clear()
-        self._number = self._little = 0
+        self._number = self._little = self._same_action = 0
+        self._last_sig = None
         result.changed = None
         content = self._describe(result)
         if game.notes:
@@ -543,16 +550,27 @@ class Server:
         return content
 
     def _stuck(self, segments, result):
-        """What to say after several steps in a row that barely changed the picture or repeated a failed action."""
+        """What to say after several steps in a row that barely changed the picture, or the same one again and again."""
         if (not any(s.keys or s.buttons or s.mouse_move or s.mouse_to or s.scroll or s.type_text for s in segments)
                 or result.changed is None):
             return []  # only a wait, or nothing to compare
-        moving_only = (any(k in watch.MOVE_KEYS for s in segments for k in s.keys)
-                       and not any(s.mouse_move for s in segments))
-        limit = 3.0 if moving_only else LITTLE_CHANGE
+        moving = sum(s.ms for s in segments if any(key in watch.MOVE_KEYS for key in s.keys))
+        turning = any(s.mouse_move for s in segments)
+        # Where the mouse turns the view, walking moves all of it. Elsewhere a figure may cross a view that stands
+        # still, and a tap may move a menu's cursor: little of the picture, but it worked.
+        walking = moving >= WALK_MS and not turning and bool(self.session.game.degrees_per_100px)
+        limit = LITTLE_CHANGE
+        if walking:
+            limit = LITTLE_WALKED
+        elif moving and not turning:
+            limit = watch.FLICKER
         self._little = self._little + 1 if result.changed <= limit else 0
-        sig = tuple((s.keys, s.buttons, s.mouse_to, s.scroll, s.type_text) for s in segments)
-        if sig == self._last_sig and result.changed <= 5.0:
+        # Going down a menu, scrolling or aiming takes several of the same, so those are not counted as repeats.
+        acting = walking or any(s.buttons or s.type_text or set(s.keys) - _MENU_KEYS for s in segments)
+        sig = tuple((s.keys, s.buttons, s.mouse_to, s.mouse_move, s.scroll, s.type_text) for s in segments)
+        if not acting or result.changed > REPEAT_CHANGE:
+            self._last_sig, self._same_action = None, 0
+        elif sig == self._last_sig:
             self._same_action += 1
         else:
             self._last_sig, self._same_action = sig, 1
@@ -561,8 +579,9 @@ class Server:
                     " probably not help. Look closely at the screenshot (a menu, a message, a wall?) and try something"
                     " different."]
         if self._same_action >= STUCK_STEPS:
-            return [f"You have repeated this same action {self._same_action} times in a row with minimal change —"
-                    " stop retrying it and check another door, route, or control."]
+            return [f"You have sent this same action {self._same_action} times in a row, and little of the picture"
+                    " changed each time. If it is not doing what you meant, try another way: a different control, door"
+                    " or route."]
         return []
 
     def tool_look_around(self, angle=90):
