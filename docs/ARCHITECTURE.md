@@ -109,8 +109,9 @@ exclusively, since Windows would otherwise let a second program share it.
 
 ## A turn
 
-1. Check the input: the pause key of a paused game is refused, and so is a
-   `mouse_to` outside the screenshot, in whichever segment.
+1. Check the input: the pause key of a paused game is refused, and so are text
+   that types its character, since a game that listens for characters cannot tell
+   the two apart, and a `mouse_to` outside the screenshot, in whichever segment.
 2. If the game is not in front, wait for the user to be idle. The game is still
    held during this wait.
 3. `wake`: thaw a frozen game. This comes before focusing because a suspended

@@ -87,8 +87,11 @@ _SEGMENT = {
                                   " down three notches, [0, -3] up. One notch is one click of the wheel, usually one"
                                   " weapon or zoom level."},
         "type_text": {"type": "string", "maxLength": timeline.MAX_TEXT,
-                      "description": "Type literal text at the segment start (Unicode-safe, without touching the"
-                                     " clipboard). Useful for menus, search bars, consoles, and desktop apps."},
+                      "description": "Type literal text at the segment start into the text box that has the focus, such"
+                                     " as a name, a search bar or a console (Unicode-safe, without touching the"
+                                     " clipboard). It sends characters, not key presses, so a game that listens for"
+                                     " keys may not notice it: use keys for those. Text that a game could take for"
+                                     " its pause key is refused."},
         "picture": {"type": "boolean",
                     "description": "Also return a small picture from the end of this segment, e.g. after a turn and"
                                    f" before walking on. Up to {timeline.MAX_PICTURES} in a step; they replace the"

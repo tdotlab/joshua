@@ -110,6 +110,18 @@ PAGE_SCRIPT = r"""
 })();
 """
 
+# Whether typed text would land anywhere: only in a text box that has the focus, in whichever frame that is.
+TEXT_BOX_SCRIPT = """() => {
+  if (!document.hasFocus()) return false;
+  let at = document.activeElement;
+  while (at && at.shadowRoot && at.shadowRoot.activeElement) at = at.shadowRoot.activeElement;
+  if (!at) return false;
+  if (at.isContentEditable) return true;
+  const box = at.tagName === 'TEXTAREA' || (at.tagName === 'INPUT' && !['button', 'checkbox', 'color', 'file',
+    'hidden', 'image', 'radio', 'range', 'reset', 'submit'].includes(at.type));
+  return box && !at.disabled && !at.readOnly;
+}"""
+
 # Cut short in the page, so a huge state is not carried across only to be clipped.
 STATE_SCRIPT = """(limit) => {
   if (typeof window.joshuaState !== 'function') return null;
@@ -152,12 +164,15 @@ class Player:
     """Plays segments into a held page. Only here does the page's clock move.
 
     page needs .keyboard.down/up, .mouse.move/down/up and .clock.run_for/fast_forward;
-    look(dx, dy) sends look to a page that holds the pointer and says whether it did.
+    look(dx, dy) sends look to a page that holds the pointer and says whether it did. in_text_box()
+    says whether typed text would land in one.
     """
 
-    def __init__(self, page, look, viewport, frame_ms, thrown=None):
+    def __init__(self, page, look, viewport, frame_ms, thrown=None, in_text_box=lambda: True):
         self.page = page
         self.look = look
+        self.in_text_box = in_text_box
+        self.untyped = []      # segments of the current step whose text had nowhere to go
         # Under the clock, an exception from the page's own timers and frames comes out of the clock
         # call, after the whole interval has run. thrown(error) returns True if it was the page's.
         self.thrown = thrown or (lambda error: False)
@@ -177,6 +192,7 @@ class Player:
         watcher, if given, is called as the segments play and may end them (see watch.py).
         """
         self.played = self.ran = self._owed = 0
+        self.untyped = []
         keys, buttons = [], []
         try:
             for index, segment in enumerate(segments):
@@ -202,6 +218,8 @@ class Player:
                     for right, down in timeline.notches(segment.scroll):
                         self.page.mouse.wheel(right * NOTCH_PIXELS, down * NOTCH_PIXELS)
                 if segment.type_text:
+                    if not self.in_text_box():
+                        self.untyped.append(index)
                     self.page.keyboard.insert_text(segment.type_text)
                 for button in segment.buttons:
                     if button not in buttons:
@@ -412,7 +430,13 @@ class BrowserSession:
                 changed = 100.0
         else:
             changed = None
-        return Result(frame, self._player.played, self._player.ran, state="clock", reported=reported, changed=changed)
+        warning = None
+        if self._player.untyped:
+            listed = ", ".join(map(str, self._player.untyped))
+            warning = (f"no text box had the focus, so the type_text of segment {listed} probably did nothing. Click"
+                       " the text box first. If the game listens for key presses instead, send them as keys.")
+        return Result(frame, self._player.played, self._player.ran, state="clock", warning=warning,
+                      reported=reported, changed=changed)
 
     def repause(self):
         raise JoshuaError("browser games are held by their clock, so there is no pause key to press again")
@@ -516,7 +540,7 @@ class BrowserSession:
         self._cdp = context.new_cdp_session(page)
         self._cdp.send("Animation.enable")
         self._animations(0)
-        self._player = Player(page, self._send_look, game.viewport, game.frame_ms, self._thrown)
+        self._player = Player(page, self._send_look, game.viewport, game.frame_ms, self._thrown, self._in_text_box)
         try:
             page.goto(game.url, wait_until="load", timeout=60000)
         except Exception:
@@ -590,6 +614,15 @@ class BrowserSession:
     def _send_look(self, dx, dy):
         return bool(self._page.evaluate("([dx, dy]) => window.__joshuaLook ? window.__joshuaLook(dx, dy) : false",
                                         [dx, dy]))
+
+    def _in_text_box(self):
+        for frame in self._page.frames:
+            try:
+                if frame.evaluate(TEXT_BOX_SCRIPT):
+                    return True
+            except Exception:  # a frame on its way out: not where the text goes
+                pass
+        return False
 
     def _animations(self, rate):
         """CSS animations and transitions are not on the page's clock: stop them between steps."""

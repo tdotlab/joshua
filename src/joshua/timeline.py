@@ -63,6 +63,16 @@ ALIASES = {
     "ins": "insert",
 }
 
+# The characters that keys type, besides letters and digits, and what Shift makes of them on a US keyboard.
+TYPED = {
+    "space": " ", "tab": "\t", "enter": "\n", "minus": "-", "equals": "=", "leftbracket": "[", "rightbracket": "]",
+    "semicolon": ";", "apostrophe": "'", "grave": "`", "backslash": "\\", "comma": ",", "period": ".", "slash": "/",
+    "numpad_enter": "\n", "numpad_multiply": "*", "numpad_subtract": "-", "numpad_add": "+", "numpad_decimal": ".",
+    "numpad_divide": "/", **{f"numpad{n}": str(n) for n in range(10)},
+}
+_SHIFTED = dict(zip("1234567890-=[];'`\\,./", "!@#$%^&*()_+{}:\"~|<>?"))
+MODIFIERS = {"shift", "rightshift", "ctrl", "rightctrl", "alt", "rightalt"}
+
 # Combinations that would leave the game for the desktop, or trip the abort chord.
 _ALT = {"alt", "rightalt"}
 _CTRL = {"ctrl", "rightctrl"}
@@ -149,6 +159,18 @@ def chord(value, field):
     if not keys:
         raise JoshuaError(f"{field} must name at least one key")
     return keys
+
+
+def typed_as(keys):
+    """The characters a game could take for these keys pressed together, leaving Ctrl and Alt aside."""
+    rest = [key for key in keys if key not in MODIFIERS]
+    if len(rest) != 1:
+        return set()
+    plain = rest[0] if len(rest[0]) == 1 else TYPED.get(rest[0])
+    if plain is None:
+        return set()
+    shifted = {_SHIFTED.get(plain, plain)} if {"shift", "rightshift"} & set(keys) else set()
+    return {plain, plain.upper()} | shifted
 
 
 def check_points(segments, width, height):

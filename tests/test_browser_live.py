@@ -182,6 +182,30 @@ class BrowserLiveTests(unittest.TestCase):
         again = self.step(session, {"ms": 100})
         self.assertNotIn("deliberate", again.reported or "")  # reported once
 
+    def test_text_with_no_text_box_to_go_to_is_reported(self):
+        make = """(kind) => {
+          const box = kind === 'frame' ? document.body.appendChild(document.createElement('iframe')) : null;
+          const page = box ? box.contentDocument : document;
+          const made = page.body.appendChild(page.createElement(kind === 'div' ? 'div' : 'input'));
+          if (kind === 'div') made.contentEditable = 'true';
+          if (kind === 'checkbox') made.type = 'checkbox';
+          if (kind === 'readonly') made.readOnly = true;
+          made.focus();
+          window.typed = () => made.value || made.textContent;
+        }"""
+        typed = {"ms": 50, "type_text": "Ann"}
+        session, _ = self.start()
+        result = self.step(session, {"ms": 50}, typed)
+        self.assertIn("no text box had the focus, so the type_text of segment 1", result.warning)
+        self.assertEqual(self.page(session)["downs"], [])  # and a game that listens for keys got nothing
+        self.assertIsNone(self.step(session, {"ms": 50}).warning)
+        for kind, lands in (("input", True), ("div", True), ("frame", True), ("checkbox", False), ("readonly", False)):
+            with self.subTest(kind):
+                session._run(lambda: session._page.evaluate(make, kind), 30, "testing")
+                self.assertEqual(self.step(session, typed).warning is None, lands)
+                got = session._run(lambda: session._page.evaluate("window.typed()"), 30, "testing")
+                self.assertEqual(got == "Ann", lands)
+
     def test_whatever_a_page_throws_is_told_and_the_step_goes_on(self):
         """The words are the game's own, so none of them may pass for a failure of the browser."""
         thrown = {

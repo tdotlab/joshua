@@ -418,12 +418,17 @@ What to expect:
 | `end_session` | Let go (a frozen game is thawed, a paused one stays paused); optionally close a game this session started. |
 
 A segment is `{"ms": 300, "keys": ["up"], "buttons": ["left"], "mouse_to": [x, y],
-"mouse_move": [dx, dy], "turn": degrees, "look_at": [x, y], "picture": true}`; only `ms` is required. `mouse_to` uses screenshot
+"mouse_move": [dx, dy], "turn": degrees, "look_at": [x, y], "type_text": "Ann", "picture": true}`; only `ms` is required. `mouse_to` uses screenshot
 pixels, `mouse_move` is relative motion for camera control or a captured mouse,
 and `turn` is the same [in degrees](#turning-by-degrees). `look_at` turns the view
 to face a screenshot pixel, in the first segment only, since later ones no longer
 look at that screenshot. `"picture": true` takes a small picture as that segment
 ends, up to three a step, in place of the automatic strip.
+`type_text` enters characters into the text box that has the focus, up to 200 a
+segment. They are not key presses: a game that listens for keys may not notice
+them. In a browser game the agent is told when no text box had the focus. Text
+that could pass for the pause key of a `pause_key` game (its letter, in either
+case) is refused, as the key itself is.
 Each `step` also reports how much of the picture changed noticeably since the
 previous screenshot when comparable, helping detect blocked movement or ignored
 menu presses. Key names include letters, digits, `up`, `enter` (or `return`),

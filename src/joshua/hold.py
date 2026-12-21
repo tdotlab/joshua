@@ -6,7 +6,7 @@ input is done. tap(keys) presses keys in the focused game and returns
 (pressed, problem); see Session._tap.
 """
 
-from . import JoshuaError
+from . import JoshuaError, timeline
 from . import win32 as api
 
 
@@ -58,6 +58,13 @@ class Pause(_Timed):
                     raise JoshuaError(
                         f"segment {index} presses {'+'.join(chord)}, which Joshua uses to pause and resume"
                         " this game, so it was refused. If the game needs that key for something else, the"
+                        " user can choose a different pause key in games.json.")
+                # Typed text is not key presses, but a game that listens for characters cannot tell.
+                typed = sorted(timeline.typed_as(chord) & set(segment.type_text))
+                if typed and self._canon(chord) & {"ctrl", "alt"} <= held:
+                    raise JoshuaError(
+                        f"segment {index} types {typed[0]!r}, which the game may take for {'+'.join(chord)}, the key"
+                        " Joshua uses to pause and resume it, so it was refused. If the game needs that text, the"
                         " user can choose a different pause key in games.json.")
 
     def state(self):

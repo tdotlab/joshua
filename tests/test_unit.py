@@ -752,6 +752,34 @@ class LeftPausedTests(unittest.TestCase):
         toy = config.Game("toy", Path(sys.executable), **settings)
         return Session.start(toy, settle_ms=0)
 
+    def test_refuses_text_that_a_game_could_take_for_the_pause_key(self):
+        cases = (
+            # pause key, resume key, text, other keys held, refused
+            (("p",), None, "p", [], True),
+            (("p",), None, "Stop", [], True),
+            (("p",), None, "P", [], True),
+            (("p",), None, "hello", [], False),
+            (("p",), ("r",), "or", [], True),
+            (("space",), None, "a b", [], True),
+            (("tab",), None, "a\tb", [], True),
+            (("numpad5",), None, "5", [], True),
+            (("shift", "1"), None, "!", [], True),
+            (("1",), None, "!", [], False),
+            (("ctrl", "p"), None, "p", [], False),
+            (("ctrl", "p"), None, "p", ["rightctrl"], True),
+            (("alt", "pause"), None, "pause", [], False),
+            (("esc",), None, "esc", [], False),
+        )
+        for pause, resume, text, held, refused in cases:
+            with self.subTest(pause=pause, resume=resume, text=text, held=held):
+                strategy = hold.Pause(game(hold="pause_key", pause_key=pause, resume_key=resume))
+                steps = timeline.parse([{"ms": 20}, {"ms": 20, "type_text": text, "keys": held}])
+                if refused:
+                    with self.assertRaisesRegex(JoshuaError, "segment 1 types .* the game may take for"):
+                        strategy.check(steps)
+                else:
+                    strategy.check(steps)
+
     def test_the_next_session_knows_the_game_was_left_paused(self):
         session, _ = self.attach()
         self.assertTrue(self.paused)

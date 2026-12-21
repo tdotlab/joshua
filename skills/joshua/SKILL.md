@@ -54,9 +54,11 @@ override this skill wherever they disagree.
    crosshair. `look` costs no game time; `look` with a `screenshot` number shows
    an earlier view again.
 6. **Typing and scrolling.** Use `type_text` in a segment to enter text (chat,
-   names, search bars) without fighting keyboard layouts or clobbering the
-   clipboard, and `scroll: [right, down]` in notches of the mouse wheel (`[0, 3]`
-   down three notches, `[0, -3]` up) for lists, inventories, and zoomable maps.
+   names, search bars) into the text box that has the focus, without fighting
+   keyboard layouts or clobbering the clipboard. It is not key presses: use `keys`
+   for anything the game does on a key. Use `scroll: [right, down]` in notches of
+   the mouse wheel (`[0, 3]` down three notches, `[0, -3]` up) for lists,
+   inventories, and zoomable maps.
 
 ## 3D & scrolling camera thresholds
 
