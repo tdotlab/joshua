@@ -14,7 +14,7 @@
 // A stand-in game for tests/test_browser_live.py. Holding D moves right at 100 px a second of game
 // time, A moves left. A left click captures the mouse; while captured, mouse movement turns yaw.
 // Query parameters make it misbehave on purpose: blocked=<url> fetches and opens a socket to it,
-// popup=1 opens a window, error=1 throws, alert=1 opens a dialog, hog=<MB> allocates that much a frame.
+// popup=1 opens a window, error=<text> throws, alert=1 opens a dialog, hog=<MB> allocates that much a frame.
 const params = new URLSearchParams(location.search);
 const s = { frames: 0, x: 0, yaw: 0, pitch: 0, keys: {}, downs: [], ups: [], wheel: [], clicks: 0, locked: false,
             timers: 0, started: performance.now(), dateStarted: Date.now(), hogged: 0 };
@@ -64,7 +64,7 @@ if (params.get('blocked')) {
 }
 if (params.get('popup')) window.open(location.href.split('?')[0], '_blank');
 if (params.get('alert')) alert('hello from the page');
-if (params.get('error')) setTimeout(() => { throw new Error('deliberate test error'); }, 0);
+if (params.get('error')) setTimeout(() => { throw new Error(params.get('error')); }, 0);
 </script>
 </body>
 </html>

@@ -170,7 +170,7 @@ class BrowserLiveTests(unittest.TestCase):
         self.assertEqual(self.page(session)["wheel"], [[0, 100]] * 3 + [[100, -100]])
 
     def test_misbehaviour_is_contained_and_reported(self):
-        session, result = self.start("?blocked=http://127.0.0.2:9/x&popup=1&alert=1&error=1")
+        session, result = self.start("?blocked=http://127.0.0.2:9/x&popup=1&alert=1&error=deliberate%20test%20error")
         said = result.reported
         self.assertIn("deliberate test error", said)
         self.assertIn("alert: hello from the page", said)
@@ -181,6 +181,47 @@ class BrowserLiveTests(unittest.TestCase):
         self.assertEqual(pages, 1)
         again = self.step(session, {"ms": 100})
         self.assertNotIn("deliberate", again.reported or "")  # reported once
+
+    def test_whatever_a_page_throws_is_told_and_the_step_goes_on(self):
+        """The words are the game's own, so none of them may pass for a failure of the browser."""
+        thrown = {
+            "new Error('Timeout loading level 2')": "Timeout loading level 2",
+            "new Error('socket closed')": "socket closed",
+            "new Error('Target page, context or browser has been closed')": "has been closed",
+            "new DOMException('took too long', 'TimeoutError')": "took too long",
+            "Object.assign(new Error('gone'), { name: 'TargetClosedError' })": "gone",
+            "'Timeout'": "Timeout",
+        }
+        for frame_ms in (16, 50):  # each moves the clock its own way
+            session, _ = self.start(frame_ms=frame_ms)
+            for error, words in thrown.items():
+                with self.subTest(error, frame_ms=frame_ms):
+                    session._run(lambda: session._page.evaluate(
+                        "(code) => setTimeout(() => { throw (0, eval)('(' + code + ')'); }, 100)", error),
+                        30, "testing")
+                    result = self.step(session, {"ms": 300})
+                    self.assertEqual((result.played_ms, result.ran_ms, result.stopped), (300, 300, None))
+                    self.assertIsNotNone(result.frame)
+                    self.assertIn("uncaught, in a timer or animation frame", result.reported)
+                    self.assertIn(words, result.reported)
+
+    def test_a_game_that_throws_about_a_timeout_while_loading_still_starts(self):
+        _, result = self.start("?error=Timeout%20loading%20level%201")
+        self.assertIn("Timeout loading level 1", result.reported)
+        self.assertIsNotNone(result.frame)
+
+    def test_a_failure_of_the_browser_is_not_taken_for_the_pages(self):
+        from playwright.sync_api import Error, TimeoutError
+
+        session, _ = self.start()
+        self.assertTrue(session._run(lambda: session._thrown(Error("Clock.run_for: Error: boom")), 30, "testing"))
+        for error in (TimeoutError("Clock.run_for: Timeout 30000ms exceeded."), Error("Page.evaluate: boom"),
+                      RuntimeError("Clock.run_for: boom")):
+            with self.subTest(error):
+                self.assertFalse(session._run(lambda: session._thrown(error), 30, "testing"))
+        session._run(session._context.close, 30, "testing")
+        with self.assertRaisesRegex(Exception, "closed"):
+            session._run(lambda: session._player.advance(100), 30, "testing")
 
     def test_no_way_round_the_request_filter_leaves_the_origin(self):
         """Each of these got past the filter alone. Port and address both have to match."""

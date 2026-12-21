@@ -653,10 +653,16 @@ class BrowserSession:
         self._note(f"uncaught {error.name or 'error'}: {error.message}")
 
     def _thrown(self, error):
-        """An exception the page's code threw while the clock ran it: the page's, not the browser's."""
+        """An exception the page's code threw while the clock ran it: the page's, not the browser's.
+
+        Told apart by type, never by wording, which the page chooses. Whatever a page throws, even an error
+        it calls TimeoutError, arrives as Playwright's plain Error; its own failures are subclasses of that.
+        """
+        from playwright.sync_api import Error as PlaywrightError
+
         text = getattr(error, "message", "")
-        first_line = text.split("\n")[0]
-        if self._dead or self._page.is_closed() or not text.startswith("Clock.") or "closed" in first_line or "Timeout" in first_line:
+        if (self._dead or self._page.is_closed() or type(error) is not PlaywrightError
+                or not text.startswith("Clock.")):
             return False
         text = text.split(": ", 1)[-1]
         self._note("uncaught, in a timer or animation frame: " + text.split(" at ClockController")[0])
