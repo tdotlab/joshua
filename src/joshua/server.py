@@ -372,7 +372,7 @@ class Server:
         if blocked:
             lines.append(blocked)
         if result.stopped:
-            lines.append(f"Input stopped early: {result.stopped}.")
+            lines.append(f"Input stopped early: {result.stopped}{'' if result.stopped.endswith('?') else '.'}")
         if result.warning:
             lines.append(f"Warning: {result.warning}")
         if result.window_age is not None:
@@ -725,6 +725,7 @@ class Server:
             return {"content": [_text(str(error))], "isError": True}
         except Exception as error:  # report, keep serving
             traceback.print_exc(file=sys.stderr)
+            self._current = False  # there is no telling how far it got
             return {"content": [_text(f"internal error: {type(error).__name__}: {error}")], "isError": True}
 
     def handle(self, message, client=None):

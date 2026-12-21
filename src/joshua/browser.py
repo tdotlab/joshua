@@ -169,11 +169,7 @@ class Player:
         self._owed = 0         # with frames longer than a slice: game time not yet advanced
 
     def check(self, segments):
-        width, height = self.viewport
-        for index, segment in enumerate(segments):
-            if segment.mouse_to and not (0 <= segment.mouse_to[0] < width and 0 <= segment.mouse_to[1] < height):
-                raise JoshuaError(f"segment {index}: mouse_to {list(segment.mouse_to)} is outside the"
-                                  f" {width}x{height} screenshot")
+        timeline.check_points(segments, *self.viewport)
 
     def play(self, segments, settle_ms, watcher=None):
         """Returns the input time played. Every key and button is released, whatever happens.
@@ -392,6 +388,7 @@ class BrowserSession:
             raise JoshuaError(f"the browser is no longer running ({self._dead or 'closed'}); call start_game"
                               " again")
         self._player.check(segments)
+        self._player.played = self._player.ran = 0  # so that a failure below tells of this step only
         previous = self.frame
         prev_thumb = self._thumb
         game_seconds = (sum(segment.ms for segment in segments) + settle_ms) / 1000
@@ -399,10 +396,10 @@ class BrowserSession:
         try:
             frame, reported = self._run(lambda: self._step(segments, settle_ms, watcher), seconds, "playing")
         except JoshuaError as error:
-            if self.alive():
-                raise
-            why = str(error)
-            return Result(None, self._player.played, self._player.ran, why, why, "exited")
+            # Part of the step may have played, so say how much, and that the last screenshot is out of date.
+            why, alive = str(error), self.alive()
+            return Result(None, self._player.played, self._player.ran, why,
+                          "the step did not finish" if alive else why, "clock" if alive else "exited")
         if not previous or not frame:
             changed = None
         elif previous.png == frame.png:

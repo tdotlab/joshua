@@ -194,12 +194,9 @@ class Session:
 
     def _to_screen(self, point):
         area = window.client_area(self.hwnd)
-        if not self.frame or not area:
-            raise JoshuaError("take a screenshot before using mouse_to")
-        x, y = point
-        if not (0 <= x < self.frame.width and 0 <= y < self.frame.height):
-            raise JoshuaError(f"mouse_to {list(point)} is outside the {self.frame.width}x"
-                                   f"{self.frame.height} screenshot")
+        if not area:
+            raise JoshuaError("the game window has no visible area, so mouse_to has nowhere to go")
+        x, y = point  # inside the screenshot: step() checked before playing anything
         left, top, width, height = area
         return (left + round((x + 0.5) * width / self.frame.width - 0.5),
                 top + round((y + 0.5) * height / self.frame.height - 0.5))
@@ -251,11 +248,18 @@ class Session:
     def step(self, segments, settle_ms=100, watcher=None):
         """Let the game run, play the segments, hold it still again and photograph it.
 
+        Input that cannot be played is refused with a JoshuaError before the game runs. What goes wrong
+        after that is told in the Result, with how far the step got.
+
         watcher, from watch.py, sees small pictures of the game as the segments play.
         """
         if not self.process.alive():
             raise JoshuaError("the game is no longer running")
         self.hold.check(segments)
+        if any(segment.mouse_to for segment in segments):
+            if not self.frame:
+                raise JoshuaError("take a screenshot before using mouse_to")
+            timeline.check_points(segments, self.frame.width, self.frame.height)
         previous = self.frame
         self.hwnd = window.find(self.process.pid, self.game.window_title) or self.hwnd
         self._wait_until_idle()
@@ -419,8 +423,11 @@ class Session:
         problem = self._obstruction(area)
         if problem:
             return None, problem
-        frame = capture.grab(*area, max_width=self.game.max_width,
-                             dpi=window.dpi(self.hwnd), detail=keep)
+        try:
+            frame = capture.grab(*area, max_width=self.game.max_width,
+                                 dpi=window.dpi(self.hwnd), detail=keep)
+        except JoshuaError as error:
+            return None, str(error)  # not raised: what the step did still has to be told
         # Something may have popped up or moved while the picture was being taken.
         problem = self._obstruction(area)
         if problem:

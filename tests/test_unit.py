@@ -101,10 +101,12 @@ class PlayerTests(unittest.TestCase):
         self.assertEqual(reason, "lost focus")
         self.assertEqual([up for _, up in self.releases()], [False, False, True, True])
 
-    def test_releases_keys_after_an_error(self):
-        with self.assertRaises(JoshuaError):
-            self.player(over_game=lambda: False).play(
-                timeline.parse([{"ms": 20, "keys": ["w"], "buttons": ["left"]}]))
+    def test_input_that_cannot_be_sent_ends_the_step_and_says_how_far_it_got(self):
+        played, reason = self.player(over_game=lambda: False).play(
+            timeline.parse([{"ms": 30, "keys": ["w"]}, {"ms": 5000, "keys": ["w"], "buttons": ["left"]}]))
+        self.assertIn("not over the game, so no button was pressed", reason)
+        self.assertGreaterEqual(played, 30)
+        self.assertLess(played, 2000)
         self.assertEqual([up for _, up in self.releases()], [False, True])
 
     def test_a_watcher_sees_the_segments_and_can_end_them(self):
@@ -140,8 +142,10 @@ class PlayerTests(unittest.TestCase):
                 raise JoshuaError("Windows blocked the input")
             self.sent.extend(events)
 
-        with mock.patch.object(keyboard, "_send", send), self.assertRaisesRegex(JoshuaError, "blocked"):
-            self.player().play(timeline.parse([{"ms": 20, "keys": ["w", "a", "shift"], "buttons": ["left"]}]))
+        with mock.patch.object(keyboard, "_send", send):
+            _, reason = self.player().play(
+                timeline.parse([{"ms": 20, "keys": ["w", "a", "shift"], "buttons": ["left"]}]))
+        self.assertIn("may still be held down (Windows blocked the input)", reason)
         attempted_ups = [e.ki.wScan for e in attempts if e.type == 1 and e.ki.dwFlags & 0x0002]
         self.assertEqual(sorted(attempted_ups), sorted(timeline.KEYS[k][0] for k in ("w", "a", "shift")))
         self.assertEqual(len([e for e in attempts if e.type == 0]), 2)  # the button went down and up
@@ -628,8 +632,15 @@ class SessionTests(unittest.TestCase):
         with mock.patch("joshua.window.client_area", lambda _: (100, 50, 2560, 1440)):
             self.assertEqual(session._to_screen((0, 0)), (100, 50))
             self.assertEqual(session._to_screen((640, 360)), (1380, 770))
-            with self.assertRaises(JoshuaError):
-                session._to_screen((1280, 0))
+
+    def test_a_screen_that_cannot_be_copied_is_a_reason_not_an_error(self):
+        session = Session(game(), mock.Mock(pid=1), launched=True)
+        session.hwnd = 1
+        with mock.patch.object(session, "_obstruction", lambda *_: None), \
+                mock.patch("joshua.window.client_area", lambda _: (0, 0, 100, 100)), \
+                mock.patch("joshua.window.dpi", lambda _: 96), \
+                mock.patch("joshua.capture.grab", side_effect=JoshuaError("the screen could not be captured")):
+            self.assertEqual(session._photograph(), (None, "the screen could not be captured"))
 
 
 def frame(tag):
@@ -1023,6 +1034,42 @@ class SessionStepTests(unittest.TestCase):
         with self.assertRaises(JoshuaError):
             session.step(timeline.parse([{"ms": 20, "keys": ["esc"]}]))
         self.assertEqual(self.events, [])
+
+    def test_a_point_outside_the_screenshot_is_refused_before_anything_happens(self):
+        session = self.make(hold="pause_key", pause_key=("esc",), pause_ms=20)
+        steps = timeline.parse([{"ms": 20, "keys": ["w"]}, {"ms": 20, "mouse_to": [4, 0]}])
+        with self.assertRaisesRegex(JoshuaError, "take a screenshot"):
+            session.step(steps)
+        session.frame = frame(b"4x3")
+        with self.assertRaisesRegex(JoshuaError, "segment 1: mouse_to .* outside the 4x3 screenshot"):
+            session.step(steps)
+        self.assertEqual(self.events, [])
+
+    def test_a_step_that_fails_partway_tells_what_it_did_and_shows_it(self):
+        session = self.make(hold="pause_key", pause_key=("esc",), pause_ms=20, check_pause=False)
+        with mock.patch.object(session, "_over_game", lambda: False):
+            result = session.step(timeline.parse([{"ms": 40, "keys": ["w"]}, {"ms": 20, "buttons": ["left"]}]),
+                                  settle_ms=0)
+        self.assertGreaterEqual(result.played_ms, 40)
+        self.assertIn("no button was pressed", result.stopped)
+        self.assertIsNotNone(result.frame)
+        self.assertEqual(result.state, "paused")
+        self.assertEqual(self.events, ["idle", "focus", "w down", "w up", "esc down", "esc up", "photo"])
+
+    def test_a_pause_key_that_windows_blocks_is_a_warning_not_a_lost_step(self):
+        session = self.make(hold="pause_key", pause_key=("esc",), pause_ms=20)
+        send = keyboard._send
+
+        def block_esc(*events):
+            if events[0].ki.wScan == timeline.KEYS["esc"][0]:
+                raise keyboard._PartialInput(0)
+            send(*events)
+
+        with mock.patch.object(keyboard, "_send", block_esc):
+            result = session.step(timeline.parse([{"ms": 20, "keys": ["w"]}]), settle_ms=0)
+        self.assertIn("still running (Windows blocked the input", result.warning)
+        self.assertEqual(result.state, "running")
+        self.assertIsNotNone(result.frame)
 
     def test_freezing_waits_for_the_user_before_thawing(self):
         session = self.make(hold="freeze")

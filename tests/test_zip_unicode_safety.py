@@ -14,8 +14,8 @@ class UnicodeSafetyTests(unittest.TestCase):
         activity = Mock()
         player = keyboard.Player(activity, lambda: None, lambda p: p, lambda: True)
         with patch.object(keyboard.api, "SendInput", side_effect=send):
-            with self.assertRaises(JoshuaError):
-                player.play(timeline.parse([{"ms": 10, "type_text": "ab"}]))
+            _, reason = player.play(timeline.parse([{"ms": 10, "type_text": "ab"}]))
+        self.assertIn("Windows blocked", reason)
         self.assertTrue(player.sent_any)
         self.assertEqual(calls[1], [(ord("a"), keyboard.api.KEYEVENTF_UNICODE | keyboard.api.KEYEVENTF_KEYUP)])
         activity.mark.assert_called()
@@ -29,8 +29,8 @@ class UnicodeSafetyTests(unittest.TestCase):
                     return sent if len(calls) == 1 else 0
                 player = keyboard.Player(Mock(), lambda: None, lambda p: p, lambda: True)
                 with patch.object(keyboard.api, "SendInput", side_effect=send):
-                    with self.assertRaisesRegex(JoshuaError, "Windows blocked"):
-                        player.play(timeline.parse([{"ms": 10, "type_text": "😀"}]))
+                    _, reason = player.play(timeline.parse([{"ms": 10, "type_text": "😀"}]))
+                self.assertIn("Windows blocked", reason)
                 self.assertEqual(player.sent_any, sent > 0)
                 self.assertEqual(len(calls), 2 if sent % 2 else 1)
                 if sent % 2:

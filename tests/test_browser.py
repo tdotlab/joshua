@@ -386,6 +386,25 @@ class ServerTests(unittest.TestCase):
         with mock.patch.object(session, "_run", return_value=(different, None)):
             self.assertIsNone(session.step([], settle_ms=0).changed)
 
+    def test_a_step_the_browser_fails_partway_says_how_much_was_played(self):
+        game = config.BrowserGame(name="web", url="http://127.0.0.1:8000/", origins=("http://127.0.0.1:8000",))
+        session = RealBrowserSession(game)
+        self.addCleanup(session.close)
+        session._player = mock.Mock(played=9999, ran=9999)  # as the step before left them
+
+        def fail(*_):
+            session._player.played, session._player.ran = 300, 350
+            raise JoshuaError("the browser failed while playing: no such frame")
+
+        with mock.patch.object(session, "_run", fail):
+            result = session.step(segments({"ms": 500}), settle_ms=0)
+        self.assertEqual((result.played_ms, result.ran_ms, result.state), (300, 350, "clock"))
+        self.assertIn("no such frame", result.stopped)
+        self.assertIsNone(result.frame)
+        with mock.patch.object(session, "_run", side_effect=JoshuaError("the browser failed while playing: x")):
+            result = session.step(segments({"ms": 500}), settle_ms=0)
+        self.assertEqual((result.played_ms, result.ran_ms), (0, 0))
+
     def test_browser_step_uses_thumbnails_for_perceptual_change(self):
         game = config.BrowserGame(name="web", url="http://127.0.0.1:8000/", origins=("http://127.0.0.1:8000",))
         session = RealBrowserSession(game)

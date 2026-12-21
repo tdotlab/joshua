@@ -7,15 +7,15 @@ import support
 if support.sys.platform != "win32":
     raise unittest.SkipTest("the Windows backend; its tests need Windows")
 
-from joshua import JoshuaError, browser, keyboard, timeline
+from joshua import browser, keyboard, timeline
 
 
 class NativeScrollTests(unittest.TestCase):
     def test_scroll_outside_game_is_refused_without_input(self):
         player = keyboard.Player(mock.Mock(), lambda: None, lambda point: point, lambda: False)
         with mock.patch.object(keyboard, "_send") as send:
-            with self.assertRaisesRegex(JoshuaError, "pointer.*not over the game"):
-                player.play(timeline.parse([{"ms": 10, "scroll": [1, 2]}]))
+            _, reason = player.play(timeline.parse([{"ms": 10, "scroll": [1, 2]}]))
+            self.assertRegex(reason, "pointer.*not over the game")
             send.assert_not_called()
 
     def test_scroll_turns_the_wheel_a_notch_at_a_time(self):

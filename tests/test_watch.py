@@ -397,6 +397,25 @@ class AimTests(ToolTests):
         self.assertIn("no current screenshot", self.said(refused))
 
 
+class FailedStepTests(ToolTests):
+    def test_an_unexpected_failure_leaves_no_current_screenshot_to_aim_in(self):
+        with mock.patch.object(self.server.session, "step", side_effect=RuntimeError("bug")), \
+                contextlib.redirect_stderr(io.StringIO()):
+            self.assertTrue(self.call("step", segments=[{"ms": 100, "keys": ["w"]}])["isError"])
+        self.assertIn("no current screenshot to aim in",
+                      self.said(self.call("step", segments=[{"ms": 200, "look_at": [5, 5]}])))
+
+    def test_a_refused_step_keeps_the_screenshot_current(self):
+        self.assertTrue(self.call("step", segments=[{"ms": 100, "keys": ["nonsense"]}])["isError"])
+        self.assertFalse(self.call("step", segments=[{"ms": 200, "look_at": [5, 5]}])["isError"])
+
+    def test_a_reason_that_is_a_question_is_not_given_a_full_stop_too(self):
+        session = self.server.session
+        session.step = lambda *args, **options: Result(session.frame, 0, 100, "is it elevated?", state="paused")
+        said = self.said(self.call("step", segments=[{"ms": 100, "keys": ["w"]}]))
+        self.assertIn("Input stopped early: is it elevated? Screenshot", said)
+
+
 class StuckTests(ToolTests):
     def test_steps_that_do_nothing_are_counted(self):
         session, changed = self.server.session, [0.1, 0.0, 0.2, 9.0, 0.0]

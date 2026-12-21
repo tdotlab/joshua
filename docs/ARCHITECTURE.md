@@ -109,7 +109,8 @@ exclusively, since Windows would otherwise let a second program share it.
 
 ## A turn
 
-1. Check the input: the pause key of a paused game is refused.
+1. Check the input: the pause key of a paused game is refused, and so is a
+   `mouse_to` outside the screenshot, in whichever segment.
 2. If the game is not in front, wait for the user to be idle. The game is still
    held during this wait.
 3. `wake`: thaw a frozen game. This comes before focusing because a suspended
@@ -118,7 +119,10 @@ exclusively, since Windows would otherwise let a second program share it.
 5. `resume`: press the resume key of a paused game.
 6. Play the segments with scan-code keyboard and mouse input. Before and during
    each segment, check the abort chord, that the game is alive and that it is in
-   front. Release everything held on every exit path.
+   front. Release everything held on every exit path. If something cannot be sent
+   (the pointer is not over the game, Windows blocks the input), the input ends
+   there and the turn goes on: the agent gets the reason, how much was played and
+   a picture, not just an error.
 7. Let it run for `settle_ms`, then hit-test a grid over the window. This needs
    the game running and catches surfaces the window order misses. With
    `capture: before_pause`, or a game that is not held, the screenshot is taken

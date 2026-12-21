@@ -182,7 +182,9 @@ class Player:
         """Play the segments. Returns (milliseconds played, reason it stopped early or None).
 
         watch, if given, is called as they play and may end them, which is not a reason (see watch.py).
-        Held input is released on every path on a best-effort basis; Windows may refuse a release.
+        Input that cannot be sent is a reason too: by then the game has been running, so the caller has to
+        go on and show what happened. Held input is released on every path on a best-effort basis; Windows
+        may refuse a release.
         """
         self._ended = False
         started = time.perf_counter()
@@ -196,9 +198,15 @@ class Player:
                 reason = self._hold(index, segment, watch)
                 if reason or self._ended:
                     break
+        except JoshuaError as error:
+            reason = str(error)
         finally:
             played = round((time.perf_counter() - started) * 1000)
-            self.release_all()
+            try:
+                self.release_all()
+            except JoshuaError as error:
+                held = f"a key or button may still be held down ({error})"
+                reason = f"{reason}; also, {held}" if reason else held
         return played, reason
 
     def _hold(self, index, segment, watch):

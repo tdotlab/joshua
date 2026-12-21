@@ -151,6 +151,14 @@ def chord(value, field):
     return keys
 
 
+def check_points(segments, width, height):
+    """Refuse a step whose mouse_to misses the screenshot before any of it plays, not when its turn comes."""
+    for index, segment in enumerate(segments):
+        if segment.mouse_to and not (0 <= segment.mouse_to[0] < width and 0 <= segment.mouse_to[1] < height):
+            raise JoshuaError(f"segment {index}: mouse_to {list(segment.mouse_to)} is outside the"
+                              f" {width}x{height} screenshot")
+
+
 def pixels(degrees, degrees_per_100px):
     """The relative mouse motion that turns the view this far; right is positive."""
     return round(degrees * 100 / degrees_per_100px)
