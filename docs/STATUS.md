@@ -12,7 +12,7 @@ has Playwright (the system Python does not).
 
 ## Verified
 
-- Claude Haiku on the New Vegas saloon walk, 2026-12-19: five runs from one save,
+- Claude Haiku on the New Vegas saloon walk, 2026-12-19: twelve runs from one save,
   modded, windowed 1280x720, 60 calls allowed, with the tools of `8d533d5` and the
   skill. Graded by the location in the save the game itself made.
   - Run 1, game notes as before: failed. It gave up after 11 calls, having walked
@@ -25,23 +25,37 @@ has Playwright (the system Python does not).
     calls 34 and 26. Run 3's notes wrongly called the locked door the front door,
     and it spent 12 calls on the lock before looking further. Run 4's notes said
     which door opens, and it never tried the lock.
-  - So: 0 of 2 without a player's notes, 2 of 2 with them. That is too few for a
-    rate, and the notes gave the route. The marker explanation and the prompt
-    changed together, so their effects cannot be separated, nor the new tools'
-    from either. The failed walk of 2026-12-18 had none of them.
+  - Runs 6 to 12, without a player's notes, tried a skill line that says to leave
+    a locked door after two or three tries and look for another way. With it, 3 of
+    4 got in (runs 6, 8, 10; not 12); without it, 2 of 5 (9 and 11; not 2, 5, 7).
+    That is no evidence of an effect: players with the line still spent 6 to 14
+    calls on the lock, and one of the three got in by picking it. The line is in
+    the skill because it is cheap, not because it is proven.
+  - So a player's notes are what clearly helped: 2 of 2 with them, 5 of 9 without
+    (leaving out run 1). The notes gave the route.
+  - Runs 10 and 11 were warned that the pause might be off after a loading screen,
+    run 11 in a conversation too, and both recovered with `repause`.
   - `look_at` was used 8, 6, 0 and 4 times in runs 2 to 5. No run claimed a
-    success it did not have. The blocked stop never fired, though run 4 reported
-    walking into a shed.
-  - The pause held: 142 held steps, outdoors, indoors and in a conversation, with
-    no warning and no `repause`. All five runs attached to a game an earlier
+    success it did not have. The blocked stop never fired in any run;
+    see the next entry.
+  - In runs 1 to 5 the pause held: 142 held steps, outdoors, indoors and in a
+    conversation, with no warning and no `repause`. All five attached to a game an earlier
     session had left paused, and started in step.
+- The blocked check in New Vegas, 2026-12-19. Before the change below it ended long
+  walks into the saloon door (at 2.7 of 3 s, and 2.1 of 4.4 s), but players walk for
+  0.8 to 1.5 s, too short for it, and against an outdoor fence it never fired: clouds
+  and dust hid that the player was stuck. Now a 3 s walk into that fence ended after
+  1.3 s, walks of 0.9 and 1 s into it got the new note, and so did two walks that
+  ended against other fence posts. Four walks over open ground got nothing. Checked
+  by its author through the server's tools; no player has used it yet. How it
+  decides is in [ARCHITECTURE.md](ARCHITECTURE.md).
 - New Vegas's turning and view, measured 2026-12-19 at a field of view of 110 in
   a 1280x720 window: 5.73 degrees for [100, 0], up and down the same, and a view
   124.6 degrees wide. A full circle came back to the same picture, and `look_at`
   landed on a pole 55 degrees to one side and a windmill 33 to the other. At a
   field of view of 75 the turn is 8.4 (below): it shrinks as the field of view
   grows, with the same mouse sensitivity.
-- On a real window, 2026-12-18: all 8 live tests passed (stdio and HTTP),
+- On a real window, 2026-12-19, with the new blocked check: all 10 live tests passed (stdio and HTTP),
   including the strip taken by screen copy while a real key was held, the blocked
   stop at the edge of the test window and `look_around`. Run them with the system
   Python: the `.venv` `pythonw.exe` starts the game in a second process, so
@@ -314,15 +328,20 @@ has Playwright (the system Python does not).
 
 ## Not verified
 
+- Everything since 2026-12-20 on a real Windows PC: it has only run on Linux, the
+  Windows code against stand-in Windows calls. Still to do there: the whole test
+  suite, then the live tests; `"scroll": [0, 3]` in a real game's list, which should
+  move it three clicks down; `stop_on_change` in a game held by its pause key. If its
+  pause screen fades out slowly, the first picture may still show some of it; a longer
+  `pause_ms` is the thing to try. And a browser game through `gate.py`.
 - Whether `look_at`, chosen pictures and zoom make an agent play better: Haiku
   used them in New Vegas (above), but nothing compared play with and without
-  them. The stuck notice has not fired for a player. New Vegas's view at a field
+  them. The stuck notice and the new note at the end of a short blocked walk have
+  not fired for a player. New Vegas's view at a field
   of view of 75 (91.3 degrees) is calculated, not measured. Zooming from a window
   larger than the screenshot is unit-tested only.
-- The live window tests on the code of `8d533d5`: last run on the version before.
 - `try_pause` set-up where nothing names the likely key.
-- The settling pause check in New Vegas's menus, what those do to the toggle, and
-  `repause` recovery there.
+- The settling pause check in New Vegas's menus, and what those do to the toggle.
 - Camera look in GTA IV, anything on foot, and a mission to its end.
 - GTA 1 (the 2002 Windows version from Steam, launched directly, before
   `steam_appid` existed) showed its menus, which were captured and driven, then crashed with
@@ -369,11 +388,9 @@ has Playwright (the system Python does not).
 
 See [ROADMAP.md](ROADMAP.md) for the full 3-pillar plan and verification track.
 
-First, a skill line for what stopped both New Vegas runs without notes: when a
-way is locked or blocked, look for another before spending more than a few calls on
-it. Test it on the saloon walk without a player's notes, several runs a side. Also
-find out whether the blocked stop can fire outdoors, where the sky and view keep
-moving.
+First, players fight a locked door whatever the skill says, so try it where they
+look: have Joshua itself point out several steps spent in one spot. The stuck notice
+compares whole screenshots, and a lock screen or a small turn gets past it.
 
 Benchmark next, all of it fresh since the colours were fixed: test a skill line telling the
 agent to stop once the final screenshot proves the goal, run more than five a side, and try

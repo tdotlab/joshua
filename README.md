@@ -437,7 +437,10 @@ A step of 800 ms or more ends early when the player seems blocked: a movement ke
 (WASD or arrows) is held, and for about a second the view shows nothing it has
 not shown in the last two. The agent is told, and can send
 `"stop_when_blocked": false` to keep pushing. Scenery that repeats exactly, such
-as a tiled wall passed slowly, could end a step that was getting somewhere.
+as a tiled wall passed slowly, could end a step that was getting somewhere. A walk
+too short for that, but getting nowhere as it ends, gets a note that something may
+be in the way. In a game with `degrees_per_100px`, where walking should move the
+whole view, drifting clouds and swaying grass do not count as getting somewhere.
 
 ### Turning by degrees
 

@@ -40,10 +40,11 @@ override this skill wherever they disagree.
 
 4. **Use the middle of the step and reactive stops.** Steps of 800 ms or more add
    a strip of small pictures from along the way: check it for doorways and turnings
-   you passed. If the step says you are probably blocked or repeating an unchanged
-   action, do not repeat it: back up, turn, or change approach. Set
-   `stop_when_blocked: false` only if you were still getting somewhere. To choose
-   the moments yourself, put `picture: true` on up to three segments. For reactive
+   you passed. If the step says you are probably blocked, that something may be in
+   the way, or that you are repeating an unchanged action, do not repeat it: back
+   up, turn, or change approach. Set `stop_when_blocked: false` only if you were
+   still getting somewhere. To choose the moments yourself, put `picture: true` on
+   up to three segments. For reactive
    stops (waiting for a loading screen, dialogue box, enemy, or HUD alert), pass
    `stop_on_change: {"region": [x1, y1, x2, y2], "threshold": 5}` on `step` so
    input halts the instant that region changes.
@@ -75,6 +76,11 @@ override this skill wherever they disagree.
   game's notes and verify against a compass or fixed landmark; if the notes give
   none, measure one by repeating the same `mouse_move` (e.g. `[100, 0]`) until a
   landmark returns (`360° / count`).
+- **Locked or blocked:** Do not fight it. If two or three tries do not open a door or
+  clear a route, leave it and look for another way. A sign or quest marker points at
+  a place, not at the door in front of you: go round every side of the place, with
+  `look_around` at each corner, before you say there is no other way in. Return to
+  the first way only after that.
 
 ## Before you say you made it
 
