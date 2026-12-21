@@ -1,5 +1,6 @@
 """The browser's way out, without a browser: what it connects to, what it refuses, and what it says."""
 
+import re
 import socket
 import threading
 import unittest
@@ -33,6 +34,10 @@ class Place:
     def _talk(self, connection):
         with connection:
             while data := connection.recv(65536):
+                head, _, body = data.partition(b"\r\n\r\n")
+                length = re.search(rb"Content-Length: (\d+)", head)
+                while length and len(body) < int(length[1]) and (more := connection.recv(65536)):
+                    data, body = data + more, body + more  # a body may arrive after its head
                 self.heard.append(data)
                 connection.sendall(self.answer)
                 if b"Connection: close" in data:
