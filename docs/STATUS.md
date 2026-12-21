@@ -12,6 +12,11 @@ has Playwright (the system Python does not).
 
 ## Verified
 
+- The whole test suite on real Windows and on Linux, 2026-12-21, by GitHub Actions
+  (Windows Server 2025 and Ubuntu, Python 3.10 and 3.13): 365 tests on Windows, of
+  which the 10 live ones skipped, and 182 on Linux. Both played the test pages in a
+  real Chromium with its sandbox on, through `gate.py`. No game was involved, and
+  no real input was sent.
 - Claude Haiku on the New Vegas saloon walk, 2026-12-19: twelve runs from one save,
   modded, windowed 1280x720, 60 calls allowed, with the tools of `8d533d5` and the
   skill. Graded by the location in the save the game itself made.
@@ -328,12 +333,17 @@ has Playwright (the system Python does not).
 
 ## Not verified
 
-- Everything since 2026-12-20 on a real Windows PC: it has only run on Linux, the
-  Windows code against stand-in Windows calls. Still to do there: the whole test
-  suite, then the live tests; `"scroll": [0, 3]` in a real game's list, which should
+- Everything since 2026-12-20 with a real window and real input: the test suite
+  passes on Windows (above), with those calls replaced. Still to do on a PC with
+  games: the live tests; `"scroll": [0, 3]` in a real game's list, which should
   move it three clicks down; `stop_on_change` in a game held by its pause key. If its
   pause screen fades out slowly, the first picture may still show some of it; a longer
-  `pause_ms` is the thing to try. And a browser game through `gate.py`.
+  `pause_ms` is the thing to try. A click with the pointer off the game in a
+  step's second segment, which should come back with how much was played and a
+  picture; whether a game paused by a letter key also pauses when that letter is
+  typed, which is now refused in case it does; and whether the reworked stuck
+  notice stays quiet in menus and fires at a wall. And a browser game someone
+  would play, through `gate.py`.
 - Whether `look_at`, chosen pictures and zoom make an agent play better: Haiku
   used them in New Vegas (above), but nothing compared play with and without
   them. The stuck notice and the new note at the end of a short blocked walk have
