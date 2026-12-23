@@ -76,7 +76,7 @@ MODIFIERS = {"shift", "rightshift", "ctrl", "rightctrl", "alt", "rightalt"}
 # Combinations that would leave the game for the desktop, or trip the abort chord.
 _ALT = {"alt", "rightalt"}
 _CTRL = {"ctrl", "rightctrl"}
-_FORBIDDEN = ((_ALT, {"tab"}), (_ALT, {"esc"}), (_CTRL, {"esc"}), (_ALT, {"space"}), (_ALT, {"enter"}))
+_FORBIDDEN = ((_ALT, {"tab"}), (_ALT, {"esc"}), (_CTRL, {"esc"}), (_ALT, {"space"}), (_ALT, {"enter", "numpad_enter"}))
 BUTTONS = ("left", "right", "middle")
 MAX_TURN = 360
 MAX_PICTURES = 3         # segments of one step that may ask for a picture

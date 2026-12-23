@@ -763,6 +763,9 @@ class SwarmUpgradeTests(ToolTests):
 
         with self.assertRaises(JoshuaError):
             timeline.parse([{"ms": 100, "keys": ["alt", "enter"]}])
+        for alt in ("alt", "rightalt"):
+            with self.subTest(alt), self.assertRaisesRegex(JoshuaError, "would leave the game"):
+                timeline.parse([{"ms": 100, "keys": [alt, "numpad_enter"]}])
         with self.assertRaises(JoshuaError):
             timeline.parse([{"ms": 100, "type_text": "bad\x00char"}])
         with self.assertRaises(JoshuaError):
