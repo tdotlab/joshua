@@ -1075,6 +1075,44 @@ class SessionStepTests(unittest.TestCase):
         self.assertIn("could not be paused", result.warning)
         self.assertNotIn("p down", self.events)
 
+    def test_input_nobody_waits_for_ends_with_its_keys_up_and_the_game_paused(self):
+        session = self.make(hold="pause_key", pause_key=("p",), pause_ms=20, check_pause=False)
+
+        class Watcher:
+            def begin(self, grab):
+                pass
+
+            def __call__(self, index, segment, at, left):
+                session.stop_playing()  # as from the thread that saw the client hang up
+
+        result = session.step(timeline.parse([{"ms": 5000, "keys": ["w"]}]), settle_ms=0, watcher=Watcher())
+        self.assertEqual((result.stopped, result.state), ("the agent disconnected", "paused"))
+        self.assertLess(result.played_ms, 1000)
+        self.assertEqual(self.events[2:6], ["w down", "w up", "p down", "p up"])
+
+    def close(self, exits_after):
+        """Close the game of a session, on a pretend clock. Returns (what was said, the window asked, the session)."""
+        session = self.make(hold="none")
+        now = [0.0]
+        session.process.alive.side_effect = lambda: now[0] < exits_after
+        with mock.patch.object(window, "find", lambda *_: 2), \
+                mock.patch.object(session_module.api, "PostMessageW") as post, \
+                mock.patch.object(session_module.time, "monotonic", lambda: now[0]), \
+                mock.patch.object(session_module.time, "sleep", lambda s: now.__setitem__(0, now[0] + s)):
+            said = session.close(close_game=True)
+        post.assert_called_once_with(2, session_module.api.WM_CLOSE, 0, 0)  # the window it has now
+        return said, session
+
+    def test_a_game_that_saves_as_it_closes_gets_time_to(self):
+        said, session = self.close(exits_after=12)
+        self.assertEqual(said, "the game closed")
+        session.process.terminate.assert_not_called()
+
+    def test_a_game_that_does_not_close_is_ended_and_the_agent_told(self):
+        said, session = self.close(exits_after=1e9)
+        self.assertIn("so it was ended; what it had not saved is lost", said)
+        session.process.terminate.assert_called_once_with()
+
     def test_the_pause_key_is_refused_before_anything_happens(self):
         session = self.make(hold="pause_key", pause_key=("esc",), pause_ms=20)
         with self.assertRaises(JoshuaError):

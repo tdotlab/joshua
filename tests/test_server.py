@@ -2,6 +2,8 @@
 
 import io
 import json
+import os
+import threading
 import unittest
 from unittest import mock
 
@@ -105,6 +107,50 @@ class ProtocolTests(unittest.TestCase):
         replies = [json.loads(line) for line in sink.getvalue().splitlines()]
         self.assertEqual([reply.get("id") for reply in replies], [1, 2, None, 4])
         self.assertEqual(replies[-1]["result"], {})
+
+    def test_serving_survives_json_that_cannot_be_read(self):
+        too_much = {"nesting": b"[" * 200000, "digits": b'{"id": ' + b"1" * 5000 + b"}", "bytes": b'"\xff"'}
+        for name, line in too_much.items():
+            with self.subTest(name):
+                sink = io.BytesIO()
+                self.server.serve(io.BytesIO(line + b"\n" + json.dumps(request("ping", {}, 4)).encode() + b"\n"), sink)
+                replies = [json.loads(line) for line in sink.getvalue().splitlines()]
+                self.assertEqual(replies[0]["error"]["code"], -32700)
+                self.assertEqual(replies[1:], [{"jsonrpc": "2.0", "id": 4, "result": {}}])
+
+    def test_an_id_that_is_not_one_is_not_sent_back(self):
+        for number in ([[]], {"a": 1}):
+            with self.subTest(number):
+                reply = self.server.handle(request("ping", {}, number))
+                self.assertEqual((reply["id"], reply["error"]["code"]), (None, -32600))
+
+    def test_a_client_that_hangs_up_during_a_step_ends_it(self):
+        """Its next move may be to end this process, which would leave the keys of the step down."""
+        playing, stopped = threading.Event(), threading.Event()
+
+        def step(session, segments, settle_ms):
+            playing.set()
+            ended = stopped.wait(10)
+            return Result(session.frame, 0, 100, "the agent disconnected" if ended else None, state="clock")
+
+        read, write = os.pipe()
+        sink = io.BytesIO()
+        with mock.patch.object(QuietSession, "step", step), \
+                mock.patch.object(QuietSession, "stop_playing", lambda session: stopped.set(), create=True), \
+                open(read, "rb") as source, open(write, "wb") as client:
+            serving = threading.Thread(target=self.server.serve, args=(source, sink), daemon=True)
+            serving.start()
+            for number, (tool, arguments) in enumerate((("start_game", {"game": "web"}),
+                                                        ("step", {"segments": [{"ms": 700}]}))):
+                client.write(json.dumps(request("tools/call", {"name": tool, "arguments": arguments}, number)).encode()
+                             + b"\n")
+            client.flush()
+            self.assertTrue(playing.wait(5))
+            client.close()
+            serving.join(5)
+            self.assertFalse(serving.is_alive())
+        self.assertIn("the agent disconnected", sink.getvalue().decode())
+        self.assertEqual(len(QuietSession.closed), 1)
 
     def test_an_unexpected_failure_is_answered_and_serving_goes_on(self):
         real = self.server.handle

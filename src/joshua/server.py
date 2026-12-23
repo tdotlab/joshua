@@ -7,6 +7,7 @@ import argparse
 import base64
 import json
 import math
+import queue
 import sys
 import threading
 import time
@@ -210,7 +211,7 @@ TOOLS = [
     {"name": "end_session",
      "description": "Stop playing and let go of the game. A frozen game is unfrozen; a paused one is left"
                     " paused. It stays open unless close_game is true (only games this session started can"
-                    " be closed).",
+                    " be closed). Closing does not save: do that in the game first if the progress matters.",
      "inputSchema": {"type": "object", "properties": {"close_game": {"type": "boolean"}},
                      "additionalProperties": False}},
 ]
@@ -703,7 +704,14 @@ class Server:
         self._require_session()
         return [_text(f"Session ended: {self._let_go(close_game)}.")]
 
+    def _stop_playing(self):
+        """End the input of a step in progress, from another thread: nobody waits for it any more."""
+        stop = getattr(self.session, "stop_playing", None)  # only a window game holds down the user's own keys
+        if stop:
+            stop()
+
     def shutdown(self):
+        self._stop_playing()
         with self._turn:
             if self.session:
                 try:
@@ -804,24 +812,47 @@ class Server:
             return {"jsonrpc": "2.0", "id": message["id"], "error": {"code": -32603, "message": "internal error"}}
 
     def serve(self, source, sink):
+        """Answer the client until it hangs up, then give the game back to the user.
+
+        This thread only reads, so that a client hanging up is noticed during a step. Many then end this
+        process within seconds, and a key held down at that moment would stay down.
+        """
+        lines, failed = queue.SimpleQueue(), []
+
+        def answer():
+            try:
+                while (line := lines.get()) is not None:
+                    self._answer(line, sink)
+            except BaseException as error:  # the client can no longer be written to
+                failed.append(error)
+            finally:
+                self.shutdown()
+
+        answering = threading.Thread(target=answer, name="joshua-answers", daemon=True)
+        answering.start()
         try:
             for line in source:
-                line = line.strip()
-                if not line:
-                    continue
-                try:
-                    message = json.loads(line)
-                except (UnicodeDecodeError, json.JSONDecodeError):
-                    response = {"jsonrpc": "2.0", "id": None,
-                                "error": {"code": -32700, "message": "parse error"}}
-                else:
-                    response = self.respond(message)
-                if response is not None:
-                    sink.write(json.dumps(response).encode("utf-8") + b"\n")
-                    sink.flush()
+                lines.put(line)
         finally:
-            # The client hung up: give the game back to the user.
-            self.shutdown()
+            self._stop_playing()
+            lines.put(None)
+            answering.join()
+        if failed:
+            raise failed[0]
+
+    def _answer(self, line, sink):
+        line = line.strip()
+        if not line:
+            return
+        try:
+            message = json.loads(line)
+        except (ValueError, RecursionError):  # not JSON, a number too long to read, or nested too deep
+            response = {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "parse error"}}
+        else:
+            response = self.respond(message)
+        if response is not None:
+            sink.write(json.dumps(response).encode("utf-8") + b"\n")
+            sink.flush()
 
 
 def _keep_tidy(server):

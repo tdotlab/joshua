@@ -14,6 +14,7 @@ COMPOSE_SECONDS = 0.08
 FOCUS_SETTLE_SECONDS = 0.5  # coming forward redraws the game, which must not pass for movement
 STEAM_WAIT_SECONDS = 240  # Steam, then perhaps a publisher's launcher, then the game
 STEAM_POLL_SECONDS = 1
+CLOSE_SECONDS = 20  # for a game asked to close, which may be saving, before it is ended
 
 # A pause screen may fade in: the picture has this long after pausing to hold still before a warning.
 STILL_WITHIN_MS = 1000
@@ -47,6 +48,7 @@ class Session:
         self.appeared = None  # when the window of a game started here first showed
         self.activity = keyboard.UserActivity()
         self.hold = hold.for_game(game, proc)
+        self._unwanted = False  # see stop_playing
 
     # -- starting and stopping -------------------------------------------------
 
@@ -169,16 +171,20 @@ class Session:
                     f" {self._leave_open()}")
         if close_game:
             self.process.thaw()
+            self.hwnd = window.find(self.process.pid, self.game.window_title) or self.hwnd
             if self.hwnd:
                 api.PostMessageW(self.hwnd, api.WM_CLOSE, 0, 0)
-            deadline = time.monotonic() + 3
+            deadline = time.monotonic() + CLOSE_SECONDS
             while self.process.alive() and time.monotonic() < deadline:
                 time.sleep(0.05)
             forced = self.process.alive()
             if forced:
                 self.process.terminate()
             self.process.close()
-            return "the game was forced to close" if forced else "the game closed"
+            if forced:
+                return (f"the game did not close within {CLOSE_SECONDS} s of being asked to, so it was ended; what it"
+                        " had not saved is lost")
+            return "the game closed"
         return self._leave_open()
 
     # -- playing ---------------------------------------------------------------
@@ -191,6 +197,14 @@ class Session:
         if not window.is_foreground(self.process.pid):
             return "the game lost focus (the user or another window took over)"
         return None
+
+    def stop_playing(self):
+        """Have the agent's input end now, called from another thread when nobody waits for the step."""
+        self._unwanted = True
+
+    def _guard_input(self):
+        """_guard for the agent's input, which stop_playing ends. The pause key that follows is still sent."""
+        return "the agent disconnected" if self._unwanted else self._guard()
 
     def _to_screen(self, point):
         area = window.client_area(self.hwnd)
@@ -205,8 +219,8 @@ class Session:
         hit = api.WindowFromPoint(keyboard.pointer())
         return bool(hit) and window.owner(hit) == self.process.pid
 
-    def _player(self):
-        return keyboard.Player(self.activity, self._guard, self._to_screen, self._over_game)
+    def _player(self, guard=None):
+        return keyboard.Player(self.activity, guard or self._guard, self._to_screen, self._over_game)
 
     def _wait_until_idle(self):
         """Do not take the screen from someone using it. The game is still held while this waits."""
@@ -273,7 +287,7 @@ class Session:
                 # region looked like then would make the game coming back count as a change in it.
                 watcher.begin(self._glance)
             if segments and not stopped:
-                played, stopped = self._player().play(segments, watcher)
+                played, stopped = self._player(self._guard_input).play(segments, watcher)
             # Let the game notice the releases and draw the result.
             time.sleep(settle_ms / 1000)
             if self.process.alive() and window.is_foreground(self.process.pid):
