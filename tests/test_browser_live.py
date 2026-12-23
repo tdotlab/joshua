@@ -10,6 +10,8 @@ import http.server
 import json
 import os
 import socket
+import subprocess
+import tempfile
 import threading
 import time
 import unittest
@@ -365,6 +367,37 @@ class BrowserLiveTests(unittest.TestCase):
         self.assertFalse(session.alive())
         with self.assertRaisesRegex(Exception, "no longer running"):
             self.step(session, {"ms": 100})
+
+    def test_a_game_starts_and_ends_through_the_real_server(self):
+        """Over stdio, as an agent's program runs it. It goes on reading while the browser starts, which on Windows
+        would hang a program that was given the same input."""
+        origin = f"http://127.0.0.1:{SERVER.server_address[1]}"
+        with tempfile.TemporaryDirectory() as folder:
+            games = os.path.join(folder, "games.json")
+            with open(games, "w", encoding="utf-8") as file:
+                json.dump({"web": {"kind": "browser", "url": f"{origin}/browserpage.html"}}, file)
+            server = subprocess.Popen([support.sys.executable, str(support.PROJECT / "src" / "serve.py")],
+                                      stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                      env={**os.environ, "JOSHUA_GAMES": games, "JOSHUA_LOG": "off"})
+            stop = threading.Timer(90, server.kill)
+            stop.start()
+            try:
+                for number, (tool, arguments) in enumerate((("start_game", {"game": "web"}),
+                                                            ("step", {"segments": [{"ms": 300, "keys": ["d"]}]}))):
+                    server.stdin.write(json.dumps({"jsonrpc": "2.0", "id": number, "method": "tools/call",
+                                                   "params": {"name": tool, "arguments": arguments}}).encode() + b"\n")
+                    server.stdin.flush()
+                    reply = json.loads(server.stdout.readline())["result"]
+                    self.assertFalse(reply["isError"], reply["content"][0])
+                self.assertIn('"x":30', reply["content"][0]["text"])
+                server.stdin.close()
+                self.assertEqual(server.wait(30), 0)
+            finally:
+                stop.cancel()
+                server.kill()
+                server.stdin.close()
+                server.stdout.close()
+                server.wait()
 
     def test_closing_leaves_no_browser_behind(self):
         session, _ = self.start()
