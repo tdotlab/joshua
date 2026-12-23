@@ -128,7 +128,9 @@ page loads replaces `requestPointerLock`, `exitPointerLock` and
 `pointerLockElement`, so the game believes it got the lock, and `mouse_move`
 sends `mousemove` events with `movementX`/`movementY` to the locked element.
 Measured on a test page and on the Three.js scene: the exact delta arrives
-every time. Not covered: a game that checks `event.isTrusted`, or that reads
+every time. The script runs in every frame, and look goes to the frame that holds the
+lock. While one does, `mouse_to` is left out and reported, because the real move it
+makes would arrive as look. Not covered: a game that checks `event.isTrusted`, or that reads
 `pointerrawupdate` instead of `mousemove`.
 
 ## What is not held
@@ -140,8 +142,10 @@ every time. Not covered: a game that checks `event.isTrusted`, or that reads
   (`Animation.seekAnimations`) could fix this; untested.
 - Audio: Chromium runs muted. `AudioContext.currentTime` follows the real
   clock, so a game that times itself by audio would drift. Expected, untested.
-- Web Workers: Playwright's clock patches the page, so timers in a worker
-  probably keep real time. Expected, untested.
+- Web Workers: Playwright's clock patches the page, so a worker keeps real time and
+  runs on between steps (checked 2026-12-21; a live test repeats it). The agent is
+  warned once when the page starts one. Holding a worker too would need its own
+  clock; not tried.
 
 ## Safety
 
@@ -245,8 +249,8 @@ Done 2026-11-27, steps 1 to 4 (the probe scene as the real game).
 - In Docker (python:3.12-slim), Chromium's sandbox fails for an ordinary user
   under the default seccomp profile, which blocks user namespaces. Joshua says
   so; as root it refuses unless `JOSHUA_BROWSER_NO_SANDBOX=1`. With the opt-out
-  the live tests pass there. A sandbox-on launch on Linux has not been seen
-  working, since that needs a relaxed seccomp profile, which was not tried.
+  the live tests pass there. With the sandbox on, they have passed on Ubuntu since
+  2026-12-21, where GitHub runs them at every push.
 - On the test page: no frame or timer moves in a second of real time between
   steps; 1000 ms of D gives 100 px, 10 timer ticks and about 62 frames; a
   300 px look arrives exactly; Esc releases the lock without reaching the page;
@@ -290,5 +294,12 @@ Done 2026-11-27, steps 1 to 4 (the probe scene as the real game).
 - An allowed address is trusted whatever it resolves to: a listed host whose DNS
   points into the home network is still reached there.
 
-Not measured yet: a game whose logic runs in a Web Worker; anything with sound;
+2026-12-23, the smaller findings of that review.
+
+- `mouse_to` swung a captured view by as far as the pointer moved, and in a game
+  inside an iframe the look never reached the frame that held the pointer: the real
+  pointer was moved instead and stopped at the page's edge, so 2,000 pixels turned
+  639. Both are described under [Mouse look](#mouse-look).
+
+Not measured yet: anything with sound;
 a game written by someone else.

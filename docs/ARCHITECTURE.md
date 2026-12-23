@@ -26,12 +26,16 @@ passes, the browser's processes are killed, which makes the stuck call fail.
 `start` launches Chromium with its sandbox on, installs Playwright's clock
 paused, adds `PAGE_SCRIPT` and loads the page. The script pretends pointer lock
 (headless Chromium's real lock reverses every move), turns look into
-`pointermove` and `mousemove` events, and counts animation frames. The page
+`pointermove` and `mousemove` events, and counts animation frames. It runs in every
+frame, and look goes to whichever frame holds the pointer, since many sites keep the
+game in an iframe. The page
 then gets game time in 100 ms pieces until it has drawn three frames, at most
 5 s of game time; time stands still while its files are still arriving.
 
 `Player` plays a step: per segment it releases what is no longer held, presses
-what is new, moves to `mouse_to`, then advances the clock in slices of at most
+what is new, moves to `mouse_to` (not while a frame holds the pointer: the move would
+swing the view, so it is left out and reported), turns the wheel 100 pixels a notch,
+inserts `type_text`, then advances the clock in slices of at most
 50 ms, spreading `mouse_move` over them. With `frame_ms` 16 it uses `run_for`;
 above that `fast_forward`, one frame at a time, catching up the remainder at the
 end. Keys and buttons are released in a `finally`. CSS animations are not on
@@ -41,6 +45,9 @@ the clock, so CDP's `Animation.setPlaybackRate` sets them to 1 during a step and
 An exception thrown by the page's own timer or frame callback comes out of the
 clock call, after the whole interval has run. `_thrown` recognises it as the
 page's and reports it instead of failing the step.
+
+The clock lives in the page, so a Web Worker has its own time and nothing holds it.
+Playwright says when the page starts one, and the agent is warned once.
 
 The origin lock has two layers. `context.route` and `route_web_socket` see almost
 every URL, and anything not in `origins` is aborted and counted. They do not see
@@ -104,12 +111,19 @@ ignored, because Hermes sends the newest version it knows whatever was agreed.
 
 It binds only to loopback or a Tailscale address, drops connections from other
 addresses, requires the bearer token on every request, and refuses any request
-with an `Origin` header, which is how a web page would arrive. The port is bound
+with an `Origin` header, which is how a web page would arrive. Both are checked
+before the body is read. The port is bound
 exclusively, since Windows would otherwise let a second program share it.
+
+A request has 5 s to arrive in full, and at most 32 connections are served at once,
+so strangers on the tailnet cannot tie the server up. The reply to an accepted
+request has 30 s for every 64 KB instead: by then the step has been played, and
+pictures over a slow link must not be cut off.
 
 ## A turn
 
-1. Check the input: the pause key of a paused game is refused, and so are text
+1. Check the input: the pause key of a paused game is refused (with the Ctrl, Alt or
+   Shift of either side), and so are text
    that types its character, since a game that listens for characters cannot tell
    the two apart, and a `mouse_to` outside the screenshot, in whichever segment.
 2. If the game is not in front, wait for the user to be idle. The game is still
@@ -118,12 +132,17 @@ exclusively, since Windows would otherwise let a second program share it.
    window cannot come forward.
 4. Bring the game to the front.
 5. `resume`: press the resume key of a paused game.
-6. Play the segments with scan-code keyboard and mouse input. Before and during
+6. Play the segments with scan-code keyboard and mouse input. The wheel turns 120, one
+   notch, at a time, since games count the turns, and `type_text` goes as Unicode
+   characters, without the clipboard. Before and during
    each segment, check the abort chord, that the game is alive and that it is in
    front. Release everything held on every exit path. If something cannot be sent
    (the pointer is not over the game, Windows blocks the input), the input ends
    there and the turn goes on: the agent gets the reason, how much was played and
-   a picture, not just an error.
+   a picture, not just an error. It also ends there if the client hangs up: over stdio
+   one thread only reads, so that this is noticed during a step. Many clients end the
+   server seconds later, and Windows does not release the keys of a process that is
+   ended. One ended by force mid-step can still leave a key down.
 7. Let it run for `settle_ms`, then hit-test a grid over the window. This needs
    the game running and catches surfaces the window order misses. With
    `capture: before_pause`, or a game that is not held, the screenshot is taken
@@ -201,6 +220,12 @@ A segment with `"picture": true` gets one as it ends instead, 426 pixels wide, a
 these replace the strip; the blocked check goes on as before. If the end passes
 between two calls, the picture is taken as the next segment starts.
 
+`stop_on_change` uses the same samples. The first picture is taken once the game is
+running, so that a pause screen going away is not the change; each later one is
+compared with it inside the region, scaled down to the sample. The step ends when the
+share of noticeably changed pixels reaches the threshold, 2% unless given. It also
+gives a step shorter than 800 ms a `Watcher`.
+
 `look_around` is an ordinary step whose turns cancel out exactly in pixels, with
 a picture taken in each rest between them.
 
@@ -222,6 +247,9 @@ arithmetic and the remembering, and leaves the deciding to the agent:
   the screenshot (`Frame.detail`, kept for the latest screenshot only). Otherwise it
   can only enlarge what the agent already had. Keeping them took a
   1920x1080 screen copy from 55 to 85 ms.
+- `look` with `grid` draws coordinate lines, their pixel numbers and, on a whole
+  screenshot, a crosshair onto a copy (`capture.overlay_grid`), so a click or
+  `look_at` can be read off rather than guessed.
 - The last 20 screenshots stay in memory, numbered, for `look`.
 - After three steps in a row that sent input and changed at most 0.5% of the picture,
   the reply says so. For a walk of 200 ms or more in a game with `degrees_per_100px`,
@@ -230,8 +258,9 @@ arithmetic and the remembering, and leaves the deciding to the agent:
   though it moved. Sending the same action (mouse movement included) three times with at
   most 5% changed each time gets a milder note, except for menu keys, scrolling and aiming,
   where repeating is normal. These limits are guesses, not measured.
-- `save_notes` (`notes.py`) keeps one short file per game, replaced whole so that it
-  is rewritten rather than growing. The next player is told they are an earlier
+- `save_notes` (`notes.py`) keeps one short file per game, at most 3000 characters.
+  It is replaced whole, with the old one kept as `.bak`, or added to with the date.
+  A lock file keeps two servers from losing each other's entry. The next player is told they are an earlier
   player's words, not the user's.
 
 Not built: letting the agent write small controllers that run during a step.
@@ -271,6 +300,10 @@ right to suspend it.
 Input is sent as scan codes, which DirectInput-era games read. `pause` is the
 exception: its hardware sequence has no single scan code, so it goes as a virtual
 key.
+
+`end_session` with `close_game` posts `WM_CLOSE` to the game's window, as its X button
+would, and waits 20 s, since it may be saving, before ending the process. The agent is
+told which of the two it was.
 
 `Freeze` suspends the process (below). `Free` does nothing; the game keeps
 running.

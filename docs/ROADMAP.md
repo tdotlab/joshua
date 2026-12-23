@@ -56,6 +56,11 @@ models—across 2D, 3D, menu-heavy, real-time, turn-based, and browser games.
   see [ARCHITECTURE.md](ARCHITECTURE.md#aiming-zooming-and-remembering).
 
 ### Optional Future Ideas (Hold Until Needed)
+- **More to wait for in a step**, beside `stop_on_change`: the picture holding still,
+  as a loading screen ends, or several regions at once.
+- **Two kinds of notes**, a lasting guide to the game and a scratchpad for the session.
+  This and the idea above come from a research draft, unverified, that was
+  `docs/SWARM_AUDIT_AND_UPGRADES.md` until 2026-12-23; git keeps it.
 - **Controllers the agent writes**, run during a step: the largest gain in the
   published work, and the largest risk. The user's decision.
 - **Optional visual scaffolding (opt-in only):** Subtle center crosshair or

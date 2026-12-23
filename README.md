@@ -400,8 +400,12 @@ What to expect:
 - `end_session` always closes the browser. A step that takes more than 120 s of
   real time (or 15 s per second of game time, if more), or a browser over
   `memory_mb`, ends the session with the reason.
+- Once the game has captured the mouse, `mouse_to` does nothing, since a captured
+  pointer has no place, and the agent is told so. A game inside an iframe works
+  the same.
 - Not held: CSS animations run on real time during a step (they are stopped
-  between steps), and so would audio clocks and Web Workers.
+  between steps), and so would audio clocks. A Web Worker keeps running between
+  steps too; the agent is warned when the page starts one.
 
 ## Tools
 
@@ -413,17 +417,20 @@ What to expect:
 | `look_around` | Turn left, right and back, and return the views left, ahead and right as one image. Needs [`degrees_per_100px`](#turning-by-degrees). |
 | `repause` | Press the pause key once more, when a toggle is out of step. Window games only. |
 | `try_pause` | For a window game listed with `"hold": "none"`: [find its pause settings](#adding-a-game). |
-| `look` | The latest screenshot again, one of the last 20 by number, or a `region` of it enlarged. The game does not run. |
-| `save_notes` | Replace [the notes agents keep about a game](#notes-between-sessions). |
-| `end_session` | Let go (a frozen game is thawed, a paused one stays paused); optionally close a game this session started. |
+| `look` | The latest screenshot again, one of the last 20 by number, or a `region` of it enlarged. `"grid": true` draws labelled pixel coordinates over it. The game does not run. |
+| `save_notes` | Replace or add to [the notes agents keep about a game](#notes-between-sessions). |
+| `end_session` | Let go (a frozen game is thawed, a paused one stays paused); optionally close a game this session started. It gets 20 s to close, in case it is saving, and is then ended. |
 
 A segment is `{"ms": 300, "keys": ["up"], "buttons": ["left"], "mouse_to": [x, y],
-"mouse_move": [dx, dy], "turn": degrees, "look_at": [x, y], "type_text": "Ann", "picture": true}`; only `ms` is required. `mouse_to` uses screenshot
+"mouse_move": [dx, dy], "turn": degrees, "look_at": [x, y], "scroll": [0, 3], "type_text": "Ann", "picture": true}`; only `ms` is required. `mouse_to` uses screenshot
 pixels, `mouse_move` is relative motion for camera control or a captured mouse,
 and `turn` is the same [in degrees](#turning-by-degrees). `look_at` turns the view
 to face a screenshot pixel, in the first segment only, since later ones no longer
 look at that screenshot. `"picture": true` takes a small picture as that segment
 ends, up to three a step, in place of the automatic strip.
+`scroll` turns the mouse wheel by `[right, down]` notches as the segment starts, up
+to 30 each way: `[0, 3]` is three clicks down, `[0, -3]` three up. In a window game
+the pointer has to be over the game.
 `type_text` enters characters into the text box that has the focus, up to 200 a
 segment. They are not key presses: a game that listens for keys may not notice
 them. In a browser game the agent is told when no text box had the focus. Text
@@ -435,8 +442,9 @@ menu presses. Key names include letters, digits, `up`, `enter` (or `return`),
 `esc` (or `escape`), `space`, `shift`, `ctrl` (or `control`), `alt`, `f1` to
 `f12`, and `pause`, plus standard arrow/modifier aliases; the full list is in
 `src/joshua/timeline.py`. One step is at most 15 seconds and 60 segments.
-Combinations that leave or close the game are refused: Alt with Tab, Esc, Space
-or F4, Ctrl+Esc, and Ctrl+Alt+F12 (the user's abort).
+Combinations that leave or close the game are refused: Alt with Tab, Esc, Space,
+Enter (which often toggles fullscreen) or F4, Ctrl+Esc, and Ctrl+Alt+F12 (the
+user's abort).
 
 A step of 800 ms or more ends early when the player seems blocked: a movement key
 (WASD or arrows) is held, and for about a second the view shows nothing it has
@@ -446,6 +454,13 @@ as a tiled wall passed slowly, could end a step that was getting somewhere. A wa
 too short for that, but getting nowhere as it ends, gets a note that something may
 be in the way. In a game with `degrees_per_100px`, where walking should move the
 whole view, drifting clouds and swaying grass do not count as getting somewhere.
+
+The agent can also have a step end as soon as something appears, such as a prompt
+or a dialog: `"stop_on_change": {"region": [left, top, right, bottom], "threshold": 2}`
+watches that part of the screenshot, and ends the input once more than `threshold`
+percent of it (2 unless given) looks noticeably different from when the input began.
+It looks about five times a second, at a picture 320 pixels wide, so very small or
+brief changes can be missed.
 
 ### Turning by degrees
 
@@ -471,8 +486,10 @@ at 110, with the same mouse sensitivity.
 
 An agent can save up to 3000 characters about a game with `save_notes`: controls,
 distances, where things are. The next one to call `start_game` gets them, marked
-as an earlier player's words rather than yours. They are plain files in `notes/`,
-beside `games.json`; edit or delete them as you like. A wrong note misleads every
+as an earlier player's words rather than yours. `"mode": "append"` adds a dated
+entry; otherwise the new notes replace the old, which are kept once more as a `.bak`
+file. They are plain files in `notes/`, beside `games.json`; edit or delete them as
+you like. A wrong note misleads every
 later player until someone corrects it.
 
 ### Session records
@@ -496,6 +513,10 @@ directory. Game-specific facts stay in each game's notes.
 - Hold Ctrl+Alt+F12 during a step to stop its input. It does not end the session;
   call `end_session` to let go of the game. While you hold it, the pause key
   is not sent either, so a paused game is left running.
+- If the agent's program closes during a step, the step ends there: keys are
+  released and the game is held or let go as usual. Only a Joshua process ended by
+  force (Task Manager, say) in the middle of a step can leave a key down; press and
+  release that key once to free it.
 - The server waits for you to be idle for two seconds before taking focus. The
   game stays held while it waits.
 - A screenshot covers the game's drawing area only, and is skipped if the game is

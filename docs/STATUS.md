@@ -1,6 +1,6 @@
 # Status
 
-As of 2026-12-19. Experimental. Registered with Claude Code (user scope) as
+As of 2026-12-23. Experimental. Registered with Claude Code (user scope) as
 `joshua`, with a local `games.json` listing Daggerfall, Redguard and Fallout:
 New Vegas. The server connects and lists them; Claude Code has not played
 through that registration yet. Also registered with Codex, which has (below). An
@@ -12,6 +12,13 @@ has Playwright (the system Python does not).
 
 ## Verified
 
+- Built 2026-12-20: `scroll`, `type_text`, `stop_on_change`, the grid in `look`,
+  `save_notes` with `append` and a backup, and stricter network, pause-key and file
+  handling. An audit of that code on 2026-12-21 found nine larger problems, fixed the
+  same day (a browser game reaching addresses outside `origins`, `stop_on_change`
+  set off by the pause screen, scrolling the wrong way and far too little, and six
+  more), and about a dozen smaller ones, fixed on 2026-12-23: see the commits. Each
+  change in behavior has a test that fails without it. No player has used any of it in a real game.
 - The whole test suite on real Windows and on Linux, 2026-12-21, by GitHub Actions
   (Windows Server 2025 and Ubuntu, Python 3.10 and 3.13): 365 tests on Windows, of
   which the 10 live ones skipped, and 182 on Linux. Both played the test pages in a
@@ -340,7 +347,9 @@ has Playwright (the system Python does not).
   pause screen fades out slowly, the first picture may still show some of it; a longer
   `pause_ms` is the thing to try. A click with the pointer off the game in a
   step's second segment, which should come back with how much was played and a
-  picture; whether a game paused by a letter key also pauses when that letter is
+  picture; `end_session` with `close_game` on a game that saves as it closes, which now
+  has 20 s; closing the agent's program while a key is held, which should release it
+  at once; whether a game paused by a letter key also pauses when that letter is
   typed, which is now refused in case it does; and whether the reworked stuck
   notice stays quiet in menus and fires at a wall. And a browser game someone
   would play, through `gate.py`.
@@ -388,8 +397,10 @@ has Playwright (the system Python does not).
 - Keyboard and mouse only: no gamepad, no audio.
 - Browser games: Playwright's driver now and then dies while starting (see
   BROWSER.md); `start_game` tries once more.
+- A Joshua process ended by force in the middle of a step can leave a key down until
+  the user presses it.
 - Browser games: CSS animations run on real time during a step; audio clocks
-  and Web Workers are not held; synthetic look events have `isTrusted` false;
+  and Web Workers are not held (the agent is warned of a worker); synthetic look events have `isTrusted` false;
   the memory watchdog can overshoot by a few hundred MB.
 - In pause mode the game runs briefly outside the agent's input (about
   `pause_ms` before and after).

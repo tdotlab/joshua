@@ -104,7 +104,9 @@ tell the user `"I'm not sure — here is what I see"`.
   `e`, or click). If arrow keys report no change, move a hovered mouse pointer
   away (`mouse_move: [0, 400]`). If a click is refused because the OS pointer
   left the window while the game's drawn cursor looks on target, send `mouse_to`
-  to the center of the screenshot, re-aim with `mouse_move`, and click.
+  to the center of the screenshot, re-aim with `mouse_move`, and click. In a
+  browser game that has captured the mouse, `mouse_to` does nothing: press `esc`
+  to get the pointer back.
 - **Pause menu & warnings (`pause_key` games):** If a step's screenshot shows
   the pause menu (Continue, Save, Load, Quit), call `repause` once—never click
   or press Enter in it. On `"Warning: the picture kept changing"`, check the
@@ -117,7 +119,7 @@ tell the user `"I'm not sure — here is what I see"`.
   unless the user or notes allow it. Stop and tell the user if a step stops
   early, has no screenshot, says another player is using Joshua, or three
   different tries fail. Call `end_session` when done, leaving the game open
-  unless asked to close it.
+  unless asked to close it. Closing does not save.
 - **Notes for the next player:** Before `end_session`, use `save_notes` for what you
   confirmed and would want to know next time: controls, distances, the way
   somewhere, what did not work. Use `mode: "append"` to add a dated note without
