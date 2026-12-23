@@ -87,13 +87,17 @@ class BenchmarkHandler(http.server.SimpleHTTPRequestHandler):
         pass
 
 
+class BenchmarkServer(http.server.ThreadingHTTPServer):
+    allow_reuse_address = sys.platform != "win32"  # on Windows this would let a second server share the port
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Serve Joshua headless browser spatial benchmarks on 127.0.0.1.")
     parser.add_argument("--port", type=int, default=8738, help="Port on 127.0.0.1 (default: 8738)")
     options = parser.parse_args(argv)
 
     handler = functools.partial(BenchmarkHandler, directory=str(ROOT))
-    server = http.server.ThreadingHTTPServer(("127.0.0.1", options.port), handler)
+    server = BenchmarkServer(("127.0.0.1", options.port), handler)
     server.state = BenchmarkState()
     LAST_RUN.unlink(missing_ok=True)  # only now that the port is ours: another server may be keeping it
     port = server.server_address[1]

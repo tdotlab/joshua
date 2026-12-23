@@ -32,7 +32,7 @@ class BenchmarkServerTests(unittest.TestCase):
 
     def serve(self):
         handler = functools.partial(serve_benchmark.BenchmarkHandler, directory=str(serve_benchmark.ROOT))
-        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+        server = serve_benchmark.BenchmarkServer(("127.0.0.1", 0), handler)
         server.state = serve_benchmark.BenchmarkState()
         threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
         self.addCleanup(server.server_close)
@@ -51,10 +51,10 @@ class BenchmarkServerTests(unittest.TestCase):
 
     def test_starting_the_server_clears_the_last_run_but_not_while_another_has_the_port(self):
         port = self.serve()
-        with self.assertRaises(OSError):
-            serve_benchmark.main(["--port", str(port)])
-        self.assertTrue(self.last_run.exists())
         with mock.patch.object(http.server.ThreadingHTTPServer, "serve_forever", side_effect=KeyboardInterrupt):
+            with self.assertRaises(OSError):
+                serve_benchmark.main(["--port", str(port)])
+            self.assertTrue(self.last_run.exists())
             serve_benchmark.main(["--port", "0"])
         self.assertFalse(self.last_run.exists())
 
