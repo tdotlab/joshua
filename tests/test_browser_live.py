@@ -68,6 +68,12 @@ class Quiet(http.server.SimpleHTTPRequestHandler):
             self.send_response(302)
             self.send_header("Location", there)
             self.end_headers()
+        elif path == "/framed":
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html")
+            self.end_headers()
+            self.wfile.write(b"<body style='margin:0'><p style='margin:0;height:100px'>A site with a game in it</p>"
+                             b"<iframe src='/browserpage.html' width=600 height=400 style='border:0'></iframe>")
         elif path == "/worker":
             script = f"fetch('/go?{there}')".encode()
             self.send_response(200)
@@ -103,9 +109,9 @@ def tearDownModule():
 
 @unittest.skipIf(MISSING, MISSING)
 class BrowserLiveTests(unittest.TestCase):
-    def start(self, query="", **settings):
+    def start(self, query="", page="browserpage.html", **settings):
         origin = f"http://127.0.0.1:{SERVER.server_address[1]}"
-        game = config.BrowserGame(name="test page", url=f"{origin}/browserpage.html{query}", origins=(origin,),
+        game = config.BrowserGame(name="test page", url=f"{origin}/{page}{query}", origins=(origin,),
                                   **settings)
         session, result = browser.BrowserSession.start(game)
         self.addCleanup(session.close)
@@ -162,6 +168,47 @@ class BrowserLiveTests(unittest.TestCase):
         state = self.page(session)
         self.assertEqual((state["locked"], state["yaw"]), (False, 300))
         self.assertNotIn("Escape", state["downs"])  # a browser keeps the Esc that ends a capture
+
+    def test_mouse_to_does_not_swing_a_captured_view(self):
+        session, _ = self.start()
+        self.step(session, {"ms": 100, "buttons": ["left"], "mouse_to": [400, 300]})
+        result = self.step(session, {"ms": 100, "buttons": ["left"], "mouse_to": [900, 100]})
+        state = self.page(session)
+        self.assertEqual((state["yaw"], state["pitch"], state["clicks"]), (0, 0, 2))  # and the click still counts
+        self.assertIn("mouse_to of segment 0 did nothing", result.warning)
+        result = self.step(session, {"ms": 100, "keys": ["esc"]}, {"ms": 100, "mouse_to": [900, 100]})
+        self.assertIsNone(result.warning)
+        self.assertEqual(session._player.pointer, (900, 100))
+
+    def test_a_game_in_an_iframe_turns_as_far_as_asked(self):
+        session, _ = self.start(page="framed")
+
+        def game():
+            return session._run(lambda: session._page.frames[1].evaluate("JSON.parse(JSON.stringify(s))"), 30, "testing")
+
+        self.step(session, {"ms": 100, "buttons": ["left"], "mouse_to": [300, 300]},
+                  {"ms": 500, "mouse_move": [2000, -50]})
+        state = game()
+        self.assertEqual((state["locked"], state["yaw"], state["pitch"]), (True, 2000, -50))
+        self.assertIn("mouse_to of segment 0", self.step(session, {"ms": 50, "mouse_to": [10, 110]}).warning)
+        self.assertEqual(game()["yaw"], 2000)
+
+    def test_a_web_worker_is_told_of_once(self):
+        session, result = self.start()
+        self.assertIsNone(result.warning)
+        session._run(lambda: session._page.evaluate("""() => {
+            window.ticks = 0;
+            new Worker(URL.createObjectURL(new Blob(['setInterval(() => postMessage(1), 20)']))).onmessage =
+              () => { ticks += 1; };
+        }"""), 30, "testing")
+        self.assertIn("a Web Worker, which its clock does not hold", self.step(session, {"ms": 200}).warning)
+
+        def ticks():
+            return session._run(lambda: session._page.evaluate("ticks"), 30, "testing")
+
+        before = ticks()
+        support.wait_for(lambda: ticks() > before, what="the worker, which nothing holds, to go on")
+        self.assertIsNone(self.step(session, {"ms": 50}).warning)
 
     def test_a_scroll_arrives_as_notches_and_positive_is_down(self):
         session, _ = self.start()

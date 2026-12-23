@@ -106,9 +106,13 @@ PAGE_SCRIPT = r"""
     return callback(at);
   });
   Object.defineProperty(window, '__joshuaLook', { value: look });
+  Object.defineProperty(window, '__joshuaHolds', { value: () => !!held() });
   Object.defineProperty(window, '__joshuaFrames', { value: () => frames });
 })();
 """
+
+LOOK_SCRIPT = "([dx, dy]) => window.__joshuaLook ? window.__joshuaLook(dx, dy) : false"
+HOLDS_SCRIPT = "() => window.__joshuaHolds ? window.__joshuaHolds() : false"
 
 # Whether typed text would land anywhere: only in a text box that has the focus, in whichever frame that is.
 TEXT_BOX_SCRIPT = """() => {
@@ -164,15 +168,18 @@ class Player:
     """Plays segments into a held page. Only here does the page's clock move.
 
     page needs .keyboard.down/up, .mouse.move/down/up and .clock.run_for/fast_forward;
-    look(dx, dy) sends look to a page that holds the pointer and says whether it did. in_text_box()
-    says whether typed text would land in one.
+    look(dx, dy) sends look to a page that holds the pointer and says whether it did, and holds() only
+    says whether it does. in_text_box() says whether typed text would land in one.
     """
 
-    def __init__(self, page, look, viewport, frame_ms, thrown=None, in_text_box=lambda: True):
+    def __init__(self, page, look, viewport, frame_ms, thrown=None, in_text_box=lambda: True,
+                 holds=lambda: False):
         self.page = page
         self.look = look
         self.in_text_box = in_text_box
+        self.holds = holds
         self.untyped = []      # segments of the current step whose text had nowhere to go
+        self.unmoved = []      # and those whose mouse_to had no pointer to move
         # Under the clock, an exception from the page's own timers and frames comes out of the clock
         # call, after the whole interval has run. thrown(error) returns True if it was the page's.
         self.thrown = thrown or (lambda error: False)
@@ -192,7 +199,7 @@ class Player:
         watcher, if given, is called as the segments play and may end them (see watch.py).
         """
         self.played = self.ran = self._owed = 0
-        self.untyped = []
+        self.untyped, self.unmoved = [], []
         keys, buttons = [], []
         try:
             for index, segment in enumerate(segments):
@@ -208,8 +215,12 @@ class Player:
                     self.page.mouse.up(button=button)
                     buttons.remove(button)
                 if segment.mouse_to:
-                    self.pointer = segment.mouse_to
-                    self.page.mouse.move(*self.pointer)
+                    if not self.holds():
+                        self.pointer = segment.mouse_to
+                        self.page.mouse.move(*self.pointer)
+                    elif segment.mouse_to != self.pointer:
+                        # A captured pointer has no place, and moving it anyway would swing the view.
+                        self.unmoved.append(index)
                 for key in segment.keys:
                     if key not in keys:
                         keys.append(key)
@@ -373,6 +384,8 @@ class BrowserSession:
         self._dialogs = []
         self._inflight = 0
         self._gate = None
+        self._yes = None        # the frame that last answered yes to _any_frame
+        self._unheld = False    # a worker has started that the agent has not been told of
 
     # -- what the server sees ---------------------------------------------------
 
@@ -399,7 +412,7 @@ class BrowserSession:
         except BaseException:
             session.close()
             raise
-        return session, Result(frame, 0, ran, state="clock", reported=reported)
+        return session, Result(frame, 0, ran, state="clock", warning=session._not_held(), reported=reported)
 
     def step(self, segments, settle_ms=100, watcher=None):
         if not self.alive():
@@ -430,13 +443,27 @@ class BrowserSession:
                 changed = 100.0
         else:
             changed = None
-        warning = None
+        warnings = []
         if self._player.untyped:
             listed = ", ".join(map(str, self._player.untyped))
-            warning = (f"no text box had the focus, so the type_text of segment {listed} probably did nothing. Click"
-                       " the text box first. If the game listens for key presses instead, send them as keys.")
-        return Result(frame, self._player.played, self._player.ran, state="clock", warning=warning,
-                      reported=reported, changed=changed)
+            warnings.append(f"no text box had the focus, so the type_text of segment {listed} probably did nothing."
+                            " Click the text box first. If the game listens for key presses instead, send them as"
+                            " keys.")
+        if self._player.unmoved:
+            listed = ", ".join(map(str, self._player.unmoved))
+            warnings.append(f"the game has captured the mouse, so the mouse_to of segment {listed} did nothing. Turn"
+                            " the view with mouse_move, or press esc first to get the pointer back.")
+        warnings.append(self._not_held())
+        return Result(frame, self._player.played, self._player.ran, state="clock",
+                      warning=" Also: ".join(filter(None, warnings)) or None, reported=reported, changed=changed)
+
+    def _not_held(self):
+        """What to tell the agent, once, if the page has started something that its clock does not hold."""
+        if not self._unheld:
+            return None
+        self._unheld = False
+        return ("the page has started a Web Worker, which its clock does not hold: what runs there goes on while you"
+                " think. If the game has moved on between two steps, that is why.")
 
     def repause(self):
         raise JoshuaError("browser games are held by their clock, so there is no pause key to press again")
@@ -537,10 +564,12 @@ class BrowserSession:
         page.on("pageerror", self._page_error)
         page.on("crash", self._crashed)
         page.on("dialog", self._dialog)
+        page.on("worker", self._worker_started)
         self._cdp = context.new_cdp_session(page)
         self._cdp.send("Animation.enable")
         self._animations(0)
-        self._player = Player(page, self._send_look, game.viewport, game.frame_ms, self._thrown, self._in_text_box)
+        self._player = Player(page, self._send_look, game.viewport, game.frame_ms, self._thrown,
+                              lambda: self._any_frame(TEXT_BOX_SCRIPT), lambda: self._any_frame(HOLDS_SCRIPT))
         try:
             page.goto(game.url, wait_until="load", timeout=60000)
         except Exception:
@@ -612,15 +641,17 @@ class BrowserSession:
             return None
 
     def _send_look(self, dx, dy):
-        return bool(self._page.evaluate("([dx, dy]) => window.__joshuaLook ? window.__joshuaLook(dx, dy) : false",
-                                        [dx, dy]))
+        return self._any_frame(LOOK_SCRIPT, [dx, dy])
 
-    def _in_text_box(self):
-        for frame in self._page.frames:
+    def _any_frame(self, script, given=None):
+        """Whether script answers yes in some frame, trying first the one that last did. Many sites keep the
+        game in an iframe."""
+        for frame in sorted(self._page.frames, key=lambda frame: frame is not self._yes):
             try:
-                if frame.evaluate(TEXT_BOX_SCRIPT):
+                if frame.evaluate(script, given):
+                    self._yes = frame
                     return True
-            except Exception:  # a frame on its way out: not where the text goes
+            except Exception:  # a frame on its way out; if it is the whole page, what comes next says so
                 pass
         return False
 
@@ -700,6 +731,9 @@ class BrowserSession:
         text = text.split(": ", 1)[-1]
         self._note("uncaught, in a timer or animation frame: " + text.split(" at ClockController")[0])
         return True
+
+    def _worker_started(self, worker):
+        self._unheld = True
 
     def _crashed(self, page):
         self._dead = self._dead or "the page crashed (it may have run out of memory)"

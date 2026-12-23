@@ -394,7 +394,10 @@ class Server:
             lines.append(f"Screenshot {self._keep(result.frame)} is {result.frame.width}x{result.frame.height}.")
             if result.changed is not None:
                 lines.append(_describe_change(result.changed))
-            if result.frame.blank:
+            if result.frame.blank and result.state == "clock":
+                lines.append("It is entirely black. The page may still be loading or fading in: a step with only a"
+                             " wait may show more. If it stays black, the game may have failed to draw.")
+            elif result.frame.blank:
                 lines.append("It is entirely black. If that is unexpected, the game may be in exclusive"
                              " fullscreen, which cannot be captured; ask the user to run it windowed.")
             content.append(_image(result.frame))
@@ -459,9 +462,10 @@ class Server:
     def _holding(self, game):
         if game.kind == "browser":
             return (f"{game.name} runs in a browser out of sight, held by its clock: between steps nothing in"
-                    " the page runs, and a step runs exactly the game time it asks for, however long that"
-                    " takes to draw. Screenshot pixels are page pixels, for mouse_to. If a click captures the"
-                    " mouse, mouse_move turns the view; Esc lets go of it, as in a real browser.")
+                    " the page runs, unless it uses a Web Worker (a warning says so), and a step runs exactly the"
+                    " game time it asks for, however long that takes to draw. Screenshot pixels are page pixels, for mouse_to. If a click captures the"
+                    " mouse, mouse_move turns the view and mouse_to does nothing; Esc lets go of it, as in a real"
+                    " browser.")
         if game.hold == "pause_key":
             return (f"Joshua holds {game.name} still by pressing its own pause key"
                     f" ({'+'.join(game.pause_key)}) between steps, so you cannot use that key. If screenshots"

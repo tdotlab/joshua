@@ -44,7 +44,7 @@ def player(page, locked=False, frame_ms=16, thrown=None):
         page.log.append(("look", dx, dy))
         return locked
 
-    made = browser.Player(page, look, (640, 480), frame_ms, thrown)
+    made = browser.Player(page, look, (640, 480), frame_ms, thrown, holds=lambda: locked)
     made.looks = looks
     return made
 
@@ -97,6 +97,18 @@ class PlayerTests(unittest.TestCase):
         self.assertEqual(moves, [(600, 10), (639, 0), (639, 0)])
         self.assertEqual(made.pointer, (639, 0))
 
+    def test_a_captured_pointer_is_not_moved_and_the_step_knows_which_segment_asked(self):
+        page = FakePage()
+        made = player(page, locked=True)
+        made.pointer = (320, 240)  # where the click that captured it was
+        made.play(segments({"ms": 50, "mouse_to": [320, 240], "buttons": ["left"]},
+                           {"ms": 50, "mouse_to": [10, 20], "buttons": ["left"]}), settle_ms=0)
+        self.assertEqual([entry for entry in page.log if entry[0].startswith("mouse")],
+                         [("mouse.down", "left"), ("mouse.up", "left")])
+        self.assertEqual((made.unmoved, made.pointer), ([1], (320, 240)))
+        made.play(segments({"ms": 50}), settle_ms=0)
+        self.assertEqual(made.unmoved, [])
+
     def test_buttons_are_held_and_released(self):
         page = FakePage()
         player(page).play(segments({"ms": 50, "buttons": ["left"], "mouse_to": [10, 20]}, {"ms": 50}), settle_ms=0)
@@ -141,6 +153,7 @@ class PlayerTests(unittest.TestCase):
     def test_long_frame_is_flushed_before_pointer_events_and_final_release(self):
         page = FakePage()
         made = player(page, locked=True, frame_ms=100)
+        made.holds = lambda: ("look", 2, 0) in page.log  # captured only by the end, so that mouse_to moves it first
         made.play(segments({"ms": 30, "keys": ["d", "w"]},
                            {"ms": 30, "keys": ["w", "d"]},
                            {"ms": 30, "keys": ["d", "w"], "mouse_to": [10, 20]},
@@ -386,7 +399,7 @@ class ServerTests(unittest.TestCase):
     def test_browser_step_reports_zero_change_only_on_identical_png(self):
         game = config.BrowserGame(name="web", url="http://127.0.0.1:8000/", origins=("http://127.0.0.1:8000",))
         session = RealBrowserSession(game)
-        session._player = mock.Mock(played=100, ran=100, untyped=[])
+        session._player = mock.Mock(played=100, ran=100, untyped=[], unmoved=[])
         same = capture.Frame(b"png-1", 4, 3, 4, 3, False)
         different = capture.Frame(b"png-2", 4, 3, 4, 3, False)
         session.frame = same
@@ -394,6 +407,30 @@ class ServerTests(unittest.TestCase):
             self.assertEqual(session.step([], settle_ms=0).changed, 0.0)
         with mock.patch.object(session, "_run", return_value=(different, None)):
             self.assertIsNone(session.step([], settle_ms=0).changed)
+
+    def test_everything_worth_a_warning_is_in_it(self):
+        session = RealBrowserSession(config.BrowserGame(name="web", url="http://127.0.0.1:8000/"))
+        self.addCleanup(session.close)
+        session._player = mock.Mock(played=100, ran=100, untyped=[0], unmoved=[1, 2])
+        session._worker_started(None)
+        with mock.patch.object(session, "_run", return_value=(capture.Frame(b"png", 4, 3, 4, 3, False), None)):
+            said = session.step([], settle_ms=0).warning
+            for words in ("type_text of segment 0", "Also: the game has captured the mouse, so the mouse_to of"
+                          " segment 1, 2 did nothing", "Also: the page has started a Web Worker"):
+                self.assertIn(words, said)
+            session._player = mock.Mock(played=100, ran=100, untyped=[], unmoved=[])
+            self.assertIsNone(session.step([], settle_ms=0).warning)  # a worker is told of once
+
+    def test_a_black_page_is_not_given_advice_about_windows(self):
+        self.call("start_game", game="web")
+        black = capture.Frame(b"png", 4, 3, 4, 3, True)
+        for state, words, others in (("clock", "The page may still be loading", "exclusive fullscreen"),
+                                     ("paused", "exclusive fullscreen", "The page may still be loading")):
+            with self.subTest(state):
+                said = self.server._describe(Result(black, 0, 100, state=state))[0]["text"]
+                self.assertIn("It is entirely black.", said)
+                self.assertIn(words, said)
+                self.assertNotIn(others, said)
 
     def test_a_step_the_browser_fails_partway_says_how_much_was_played(self):
         game = config.BrowserGame(name="web", url="http://127.0.0.1:8000/", origins=("http://127.0.0.1:8000",))
@@ -427,7 +464,7 @@ class ServerTests(unittest.TestCase):
     def test_browser_step_uses_thumbnails_for_perceptual_change(self):
         game = config.BrowserGame(name="web", url="http://127.0.0.1:8000/", origins=("http://127.0.0.1:8000",))
         session = RealBrowserSession(game)
-        session._player = mock.Mock(played=100, ran=100, untyped=[])
+        session._player = mock.Mock(played=100, ran=100, untyped=[], unmoved=[])
         session.frame = capture.Frame(b"png-1", 4, 3, 4, 3, False)
         session._thumb = (4, 3, bytes(4 * 3 * 3))
         new_rgb = bytearray(4 * 3 * 3)
