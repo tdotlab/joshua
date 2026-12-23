@@ -1378,13 +1378,16 @@ class SteamRequestTests(unittest.TestCase):
         popen.assert_not_called()
 
 
+WS_EX_TRANSPARENT = 0x00000020  # clicks go through it
+
+
 class PrivacyTests(unittest.TestCase):
     def test_visible_click_through_layered_overlay_is_not_ignored(self):
         with mock.patch.object(window.api, "IsWindowVisible", return_value=True), \
              mock.patch.object(window.api, "IsIconic", return_value=False), \
              mock.patch.object(window, "_attribute", return_value=False), \
              mock.patch.object(window.api, "GetWindowLongW", return_value=(
-                 window.api.WS_EX_LAYERED | window.api.WS_EX_TRANSPARENT)), \
+                 window.api.WS_EX_LAYERED | WS_EX_TRANSPARENT)), \
              mock.patch.object(window.api, "GetLayeredWindowAttributes", return_value=False):
             self.assertTrue(window._shows_pixels(123))
 
@@ -1399,7 +1402,7 @@ class PrivacyTests(unittest.TestCase):
              mock.patch.object(window.api, "IsIconic", return_value=False), \
              mock.patch.object(window, "_attribute", return_value=False), \
              mock.patch.object(window.api, "GetWindowLongW", return_value=(
-                 window.api.WS_EX_LAYERED | window.api.WS_EX_TRANSPARENT)), \
+                 window.api.WS_EX_LAYERED | WS_EX_TRANSPARENT)), \
              mock.patch.object(window.api, "GetLayeredWindowAttributes", return_value=False):
             self.assertEqual(window.window_above(1, 1), window.COVERED)
 

@@ -19,14 +19,12 @@ PROCESS_SUSPEND_RESUME = 0x0800
 PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
 SYNCHRONIZE = 0x00100000
 PROCESS_STATE_ALL_ACCESS = 0x001F0001
-STILL_ACTIVE = 259
 ERROR_ACCESS_DENIED = 5
 ERROR_ALREADY_EXISTS = 183
 
 GA_ROOT = 2
 GW_HWNDPREV = 3
 GWL_EXSTYLE = -20
-WS_EX_TRANSPARENT = 0x00000020
 WS_EX_LAYERED = 0x00080000
 LWA_ALPHA = 0x0002
 DWMWA_EXTENDED_FRAME_BOUNDS = 9
@@ -118,7 +116,6 @@ OpenProcess = _declare(kernel32, "OpenProcess", w.HANDLE, w.DWORD, w.BOOL, w.DWO
 CloseHandle = _declare(kernel32, "CloseHandle", w.BOOL, w.HANDLE)
 CreateMutexW = _declare(kernel32, "CreateMutexW", w.HANDLE, ctypes.c_void_p, w.BOOL, w.LPCWSTR)
 TerminateProcess = _declare(kernel32, "TerminateProcess", w.BOOL, w.HANDLE, w.UINT)
-GetExitCodeProcess = _declare(kernel32, "GetExitCodeProcess", w.BOOL, w.HANDLE, _P(w.DWORD))
 WaitForSingleObject = _declare(kernel32, "WaitForSingleObject", w.DWORD, w.HANDLE, w.DWORD)
 QueryFullProcessImageNameW = _declare(kernel32, "QueryFullProcessImageNameW", w.BOOL, w.HANDLE,
                                       w.DWORD, w.LPWSTR, _P(w.DWORD))
@@ -143,7 +140,6 @@ timeBeginPeriod = _declare(winmm, "timeBeginPeriod", w.UINT, w.UINT)
 
 EnumWindows = _declare(user32, "EnumWindows", w.BOOL, EnumWindowsProc, w.LPARAM)
 GetWindowThreadProcessId = _declare(user32, "GetWindowThreadProcessId", w.DWORD, w.HWND, _P(w.DWORD))
-IsWindow = _declare(user32, "IsWindow", w.BOOL, w.HWND)
 IsWindowVisible = _declare(user32, "IsWindowVisible", w.BOOL, w.HWND)
 IsIconic = _declare(user32, "IsIconic", w.BOOL, w.HWND)
 ShowWindow = _declare(user32, "ShowWindow", w.BOOL, w.HWND, ctypes.c_int)

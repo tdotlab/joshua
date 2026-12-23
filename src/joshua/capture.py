@@ -153,14 +153,8 @@ def merge(first, second):
 NOTICEABLE_DELTA = 16
 
 
-def _rows(png):
-    """The filtered rows of a PNG made by encode_png: a zero byte, then the RGB pixels, for each."""
-    length = struct.unpack_from(">I", png, 33)[0]  # after the signature and the 25-byte header
-    return zlib.decompress(png[41:41 + length])
-
-
 def _unfiltered_rows(png, width, height):
-    """Decompress unfiltered 8-bit RGB PNG rows made by encode_png, or None for any other PNG bytes."""
+    """The rows of a PNG made by encode_png, a zero byte and then the RGB pixels for each, or None for another PNG."""
     if len(png) < 45 or png[:8] != b"\x89PNG\r\n\x1a\n" or png[12:16] != b"IHDR":
         return None
     if struct.unpack_from(">IIBBBBB", png, 16) != (width, height, 8, 2, 0, 0, 0):
