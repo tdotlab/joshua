@@ -1025,7 +1025,8 @@ class SessionStepTests(unittest.TestCase):
     def test_warns_when_the_paused_picture_keeps_changing(self):
         session = self.make(hold="pause_key", pause_key=("p",), pause_ms=20)
         self.keep_moving()
-        result = session.step([], settle_ms=0)
+        with mock.patch.object(session_module, "STILL_WITHIN_MS", 500):  # time for all six places on a slow PC
+            result = session.step([], settle_ms=0)
         self.assertIn("kept changing", result.warning)
         self.assertIn("within x 0-5, y 3-3", result.warning)  # where, so an overlay can be told apart
         self.assertIn("a box covering 12% of the picture", result.warning)  # how wide, whatever the pixel count
