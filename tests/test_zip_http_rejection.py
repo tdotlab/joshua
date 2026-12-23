@@ -1,5 +1,6 @@
 """Regression tests for bounded HTTP rejection handling."""
 import http.client
+import json
 import socket
 import threading
 import time
@@ -49,6 +50,32 @@ class RejectionTests(unittest.TestCase):
         one, two = "Content-Length: 2\r\n", "Content-Length: 2\r\nContent-Length: 2\r\n"
         self.assertEqual(self.raw(request.format("x" * 32, one).encode()), 415)  # past the framing checks
         self.assertEqual(self.raw(request.format("x" * 32, two).encode()), 400)
+
+    def test_json_that_cannot_be_read_is_refused(self):
+        for name, body in (("nesting", b"[" * 200000), ("digits", b'{"id": ' + b"1" * 5000 + b"}")):
+            with self.subTest(name):
+                head = ("POST /mcp HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\n"
+                        f"Authorization: Bearer {'x' * 32}\r\nContent-Length: {len(body)}\r\n\r\n")
+                self.assertEqual(self.raw(head.encode() + body), 400)
+
+    def test_a_big_reply_reaches_a_slow_reader_whole(self):
+        """The time limits are for a client that stops, not for one that takes a while."""
+        picture = "A" * (12 << 20)
+        self.server.player.respond = lambda message, client: {"jsonrpc": "2.0", "id": 1, "result": picture}
+        body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize"})
+        with mock.patch.object(network._Handler, "timeout", 0.5), mock.patch.object(network, "SEND_SECONDS", 1.5), \
+                socket.socket() as sock:
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 65536)
+            sock.settimeout(5)
+            sock.connect(self.server.server_address)
+            sock.sendall((f"POST /mcp HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer {'x' * 32}\r\nContent-Type:"
+                          f" application/json\r\nContent-Length: {len(body)}\r\n\r\n{body}").encode())
+            time.sleep(0.8)  # longer than a request may take to arrive
+            began, got = time.monotonic(), 0
+            while piece := sock.recv(65536):
+                got += len(piece)
+                time.sleep(max(0, began + 3 * got / len(picture) - time.monotonic()))  # 3 s for all of it
+        self.assertGreater(got, len(picture))
 
     def test_connections_past_the_most_allowed_are_dropped_until_one_ends(self):
         get = b"GET /mcp HTTP/1.1\r\nHost: x\r\n\r\n"

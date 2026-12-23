@@ -24,6 +24,8 @@ DEFAULT_PORT = 8737
 ENDPOINT = "/mcp"
 MAX_BODY = 1 << 20
 MAX_CLIENTS = 16
+SEND_BYTES = 64 * 1024  # of a reply at a time
+SEND_SECONDS = 30       # for each of those, once a request has been accepted
 TAILNET = (ipaddress.ip_network("100.64.0.0/10"), ipaddress.ip_network("fd7a:115c:a1e0::/48"))
 
 
@@ -183,7 +185,10 @@ class _Handler(BaseHTTPRequestHandler):
         self.close_connection = True
         self.end_headers()
         if self.command != "HEAD":
-            self.wfile.write(body)
+            # In pieces, each with the socket's whole time limit: pictures take a while over a slow link, and by
+            # now the step has been played. Only a client that has stopped reading is given up on.
+            for start in range(0, len(body), SEND_BYTES):
+                self.wfile.write(body[start:start + SEND_BYTES])
 
     def _refuse(self, status, message, headers=()):
         self._reply(status, {"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": message}},
@@ -223,6 +228,7 @@ class _Handler(BaseHTTPRequestHandler):
             return self._refuse(413, "request too large")
         body = self.rfile.read(int(length))
         self._deadline.cancel()  # player operations may legitimately take longer
+        self.connection.settimeout(SEND_SECONDS)
         if len(body) != int(length):
             self.close_connection = True
             return
@@ -239,7 +245,7 @@ class _Handler(BaseHTTPRequestHandler):
             return self._refuse(415, "send application/json")
         try:
             message = json.loads(body)
-        except (UnicodeDecodeError, json.JSONDecodeError):
+        except (ValueError, RecursionError):  # not JSON, a number too long to read, or nested too deep
             return self._refuse(400, "parse error")
         if not isinstance(message, dict):
             return self._refuse(400, "send one JSON-RPC message")

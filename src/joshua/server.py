@@ -762,6 +762,8 @@ class Server:
             return {"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "invalid request"}}
         if "id" not in message:
             return None
+        if not isinstance(message["id"], (str, int, float, type(None))):  # it is sent back, so it must be writable
+            return {"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "invalid request"}}
         method = message["method"]
         params = message.get("params")
         reply = {"jsonrpc": "2.0", "id": message["id"]}
