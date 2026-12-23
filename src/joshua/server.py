@@ -464,9 +464,9 @@ class Server:
         if game.kind == "browser":
             return (f"{game.name} runs in a browser out of sight, held by its clock: between steps nothing in"
                     " the page runs, unless it uses a Web Worker (a warning says so), and a step runs exactly the"
-                    " game time it asks for, however long that takes to draw. Screenshot pixels are page pixels, for mouse_to. If a click captures the"
-                    " mouse, mouse_move turns the view and mouse_to does nothing; Esc lets go of it, as in a real"
-                    " browser.")
+                    " game time it asks for, however long that takes to draw. Screenshot pixels are page pixels,"
+                    " for mouse_to. If a click captures the mouse, mouse_move turns the view and mouse_to does"
+                    " nothing; Esc lets go of it, as in a real browser.")
         if game.hold == "pause_key":
             return (f"Joshua holds {game.name} still by pressing its own pause key"
                     f" ({'+'.join(game.pause_key)}) between steps, so you cannot use that key. If screenshots"

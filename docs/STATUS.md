@@ -19,9 +19,9 @@ has Playwright (the system Python does not).
   set off by the pause screen, scrolling the wrong way and far too little, and six
   more), and about a dozen smaller ones, fixed on 2026-12-23: see the commits. Each
   change in behavior has a test that fails without it. No player has used any of it in a real game.
-- The whole test suite on real Windows and on Linux, 2026-12-21, by GitHub Actions
-  (Windows Server 2025 and Ubuntu, Python 3.10 and 3.13): 365 tests on Windows, of
-  which the 10 live ones skipped, and 182 on Linux. Both played the test pages in a
+- The whole test suite on real Windows and on Linux, 2026-12-23, by GitHub Actions
+  (Windows Server 2025 and Ubuntu, Python 3.10 and 3.13): 383 tests on Windows, of
+  which the 10 live ones skipped, and 197 on Linux. Both played the test pages in a
   real Chromium with its sandbox on, through `gate.py`. No game was involved, and
   no real input was sent.
 - Claude Haiku on the New Vegas saloon walk, 2026-12-19: twelve runs from one save,
