@@ -43,14 +43,7 @@ class BenchmarkState:
 
     def snapshot(self):
         with self._lock:
-            if self.latest is not None:
-                return dict(self.latest)
-        if LAST_RUN.is_file():
-            try:
-                return json.loads(LAST_RUN.read_text(encoding="utf-8"))
-            except (OSError, json.JSONDecodeError):
-                pass
-        return {"status": "no_data"}
+            return dict(self.latest) if self.latest is not None else {"status": "no_data"}
 
 
 class BenchmarkHandler(http.server.SimpleHTTPRequestHandler):
@@ -62,6 +55,10 @@ class BenchmarkHandler(http.server.SimpleHTTPRequestHandler):
     def do_POST(self):
         if self.path.split("?", 1)[0] != "/telemetry":
             return self._send_json(404, {"error": "not found"})
+        # A browser names the site a post comes from. One without a name is a program on this PC.
+        port = self.server.server_address[1]
+        if self.headers.get("Origin", "").lower() not in ("", f"http://127.0.0.1:{port}", f"http://localhost:{port}"):
+            return self._send_json(403, {"error": "scores are only taken from the benchmark's own page"})
         length_header = self.headers.get("Content-Length", "0")
         if not length_header.isdigit():
             return self._send_json(400, {"error": "bad Content-Length"})
@@ -98,6 +95,7 @@ def main(argv=None):
     handler = functools.partial(BenchmarkHandler, directory=str(ROOT))
     server = http.server.ThreadingHTTPServer(("127.0.0.1", options.port), handler)
     server.state = BenchmarkState()
+    LAST_RUN.unlink(missing_ok=True)  # only now that the port is ours: another server may be keeping it
     port = server.server_address[1]
     base = f"http://127.0.0.1:{port}"
     print(f"Joshua benchmark listening at {base}\n"

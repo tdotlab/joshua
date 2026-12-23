@@ -40,7 +40,8 @@ Start the loopback benchmark server:
 ```
 
 Read the latest live grade anytime from `http://127.0.0.1:8738/grade` (also saved
-to `.last_run.json`, gitignored).
+to `.last_run.json`, gitignored). Starting the server clears it, so a grade is
+always from this run, and scores posted from any other website are refused.
 
 ## `games.json` Entries
 
